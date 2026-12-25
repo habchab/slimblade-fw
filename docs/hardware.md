@@ -1,0 +1,93 @@
+# Hardware notes
+
+Based on the teardown photos in
+`../Imgur Album  Kensington SlimBlade Trackball disassembly/`, the
+datasheets in the parent folder, and the 2020 STM32CubeIDE study.
+
+## What is inside
+
+* **Main board** (U-shaped, "NEW ENERGY", silkscreen 65100001693A). It carries:
+  * the controller U1, a Cypress **CY7C63743-SXC**;
+  * switches S1–S4;
+  * a buzzer;
+  * a 5-pin cable header J1;
+  * two FFC connectors to the sensor boards: J2 (signals `*_N`) and J3
+    (`*_W`).
+* **Two sensor boards**, mounted vertically against the ball
+  cup. Each has an **Avago ADNS-7550** laser sensor, looking at the ball
+  through a window in the cup: one at the far side, one at the side. The
+  silkscreen suffixes `_N` / `_W` suggest north and west.
+* Test pads on the main board are labelled VCC, V33, GND, MOTION, MOSI,
+  MISO, SCLK, NCS, SCL, SDA for each sensor.
+
+### Sensor FFC (0.5 mm pitch, 10 pins)
+
+| pin | signal | notes |
+|-----|--------|-------|
+| 1 | SCL | I²C, probably to an IS24C08 EEPROM (datasheet in the parent folder) |
+| 2 | SDA | |
+| 3 | GND | |
+| 4 | NCS | SPI chip select, active low |
+| 5 | 3V3 | sensor VDDIO |
+| 6 | 5V | sensor VDD5 (the ADNS-7550 needs 4.0–5.25 V) |
+| 7 | SCLK | SPI mode 3, ≤ 1 MHz |
+| 8 | MOSI | |
+| 9 | MISO | |
+| 10 | MOTION | active low, data waiting |
+
+Because the I/O runs at 3.3 V, an STM32 can be wired straight to the
+connector.
+
+## Can the original CY7C63743 be reprogrammed?
+
+**No, not in any practical sense.** The datasheet answers it:
+
+| | CY7C63743 | Consequence |
+|---|---|---|
+| Program memory | 8 KB **EPROM, One-Time Programmable** (SOIC/PDIP packages have no erase window) | The chip in the trackball already holds Kensington's firmware and cannot be erased. Every firmware iteration would need a new blank chip. |
+| Availability | Discontinued enCoRe part; needs a Cypress-supported EPROM programmer | Blank chips and programmers are hard to find. |
+| USB | **Low-speed only** (1.5 Mbit/s, 8-byte packets) | The host polls a low-speed interrupt endpoint at most every 8–10 ms: **≈ 100–125 reports/s**, versus 1000/s at full speed. That directly limits smoothness. |
+| CPU | 8-bit, 12 MHz, no multiply, 256 bytes RAM | A 3×4 matrix multiply at 1 kHz would be possible in fixed point, but tight. |
+
+The real limits are the OTP memory and low-speed USB, not the maths.
+Even a perfect firmware on this chip would report at about an eighth of
+the rate an STM32 can. The STM32F401 replacement is the right call. It is
+cheap, has a full-speed USB device and an FPU, and the 2020 study already
+read both sensors with it.
+
+### Before removing U1
+
+* Probe how the switches and buzzer are wired to U1, so the STM32 can take
+  them over. The pin numbers in `src/board.h` are placeholders.
+* **Read out the EEPROM(s)** on the SCL/SDA lines while the original
+  firmware is still intact. They most likely contain the per-unit laser
+  power calibration; see below.
+
+## Laser power (eye safety)
+
+The ADNS-7550 datasheet requires the laser current to be calibrated per
+unit, so the beam stays below 506 µW (IEC 60825-1 Class 1). The values
+must be restored after every reset. The 2020 study wrote range `01` and
+current `0xFF`. **That is the maximum current in that range and was never
+calibrated.**
+
+This firmware defaults to the **lowest** current setting (`config.h`):
+range `00`, current `0x00`. If tracking is poor at that setting:
+
+1. use the values Kensington stored, if they can be read from the EEPROM;
+   or
+2. calibrate with an optical power meter, following the datasheet
+   procedure.
+
+Do not simply turn the current up.
+
+## Differences from the 2020 study
+
+* The datasheet init sequence writes `0x27` to register `0x3C` first. The
+  study wrote `0x5A`. This firmware follows the datasheet.
+* The study ran the CPU from the 16 MHz HSI. This firmware runs at 84 MHz
+  from the PLL. SPI is ~656 kHz on both buses, below the sensor's 1 MHz
+  limit.
+* The study noted that motion data "only appears to update every 2.5 ms".
+  The simulation uses that as its sensor frame period. It does not hurt
+  accuracy, because counts are never lost, only delayed.

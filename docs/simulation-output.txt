@@ -1,0 +1,85 @@
+SlimBlade dual-sensor rotation simulation
+ball radius 27.5 mm, 2000 cpi, read every 1 ms, sensor frame 2.5 ms
+
+==============================================================================
+1. Observability vs sensor elevation (both sensors, R = 27.5 mm, 2000 cpi)
+==============================================================================
+Counts produced per degree of rotation about each axis (summed over the
+4 sensor channels, root-sum-square), and the singular values of M.
+A small singular value means that direction of rotation is poorly seen.
+
+  elev | cnt/deg  x     y     z   |  sigma_min  sigma_max  cond
+     0 |  37.8  37.8  53.4      |    37.79      53.45    1.41
+   -15 |  39.0  39.0  51.6      |    36.50      53.45    1.46
+   -30 |  42.3  42.3  46.3      |    32.73      53.45    1.63
+   -45 |  46.3  46.3  37.8      |    26.72      53.45    2.00
+   -60 |  50.0  50.0  26.7      |    18.90      53.45    2.83
+   -75 |  52.5  52.5  13.8      |     9.78      53.45    5.46
+
+One sensor on a great circle: 37.8 counts/deg = 0.0265 deg/count.
+Twist-to-scroll is seen with a lever of R*cos(elev): at -45 deg that is
+26.7 counts/deg per sensor, i.e. ~401 counts for a 15 deg scroll notch.
+
+==============================================================================
+2. Accuracy of the 3-D estimate for realistic gestures
+==============================================================================
+Each row: 200 random gestures.  Error = |estimated - true| cumulative
+rotation at the end of the gesture, as a fraction of the gesture angle,
+and the worst absolute error.  Integer counts, 2.5 ms sensor frames and
+2% tracking noise are always on.
+
+  case                                 kind    mean err   p95 err   max deg
+  ideal geometry, perfect scale        point      0.23%     0.46%     0.442
+  ideal geometry, perfect scale        twist      0.13%     0.28%     0.252
+  sensor B 8% low resolution           point      5.98%     8.66%     4.817
+  sensor B 8% low resolution           twist      4.43%     6.25%     5.537
+  elevation really -40 (assumed -45)   point      4.86%     6.94%     4.351
+  elevation really -40 (assumed -45)   twist      8.01%     9.81%     8.425
+
+==============================================================================
+2b. Slow-motion resolution (quantisation limit)
+==============================================================================
+A very slow twist of 2 deg/s for 1 s, sampled every 1 ms.  Most 1-ms
+samples contain 0 or 1 counts; the estimator still integrates to the
+right total because the sensor keeps its sub-count remainder.
+
+  true total 2.0000 deg, estimated 1.9833 deg, worst lag during motion 0.0249 deg
+
+==============================================================================
+3. Self-calibration from the redundant measurement
+==============================================================================
+Truth: elevation -41.0 deg, sensor B scale 0.92.  Record the raw counts of
+60 ordinary gestures (mixed pointing and twisting), then search for the
+geometry that makes the 4th equation consistent.
+
+  2073 samples.  Coarse fit: elev -42.0, scale_B 0.920
+  Fine fit  : elev -41.00 deg, scale_B 0.920  (normalised cost 4.68e-05)
+  Residual RMS with nominal geometry : 2.42 counts / 10 ms
+  Residual RMS with fitted geometry  : 0.44 counts / 10 ms
+  Note: the common scale of both sensors is NOT observable this way (it
+  only changes overall speed, which the user tunes anyway).
+
+==============================================================================
+4. Cross-talk: unwanted scroll while pointing, unwanted pointer while twisting
+==============================================================================
+100 gestures of each kind with realistic human imperfection (see
+make_gesture).  Scroll is in wheel notches (15 deg twist = 1 notch),
+pointer in counts at 1000 cpi of ball-surface travel.
+
+  gating   kind    intended output (mean) unintended output (mean)  misclass.
+  free     point               584 counts              0.14 notches         2%
+  free     twist             3.24 notches                229 counts        93%
+  lock     point               621 counts              0.00 notches         0%
+  lock     twist             3.16 notches                  0 counts         0%
+
+==============================================================================
+5. Scroll smoothness: legacy notches vs high-resolution wheel
+==============================================================================
+A steady 30 deg/s twist for 2 s (2 notches/s).  'Events' are USB
+reports carrying a non-zero wheel value.
+
+  middle second of the twist:
+    high-res :  240 events, mean step 1.0/120 notch, max gap 5 ms
+    legacy   :    2 events, step 1 notch,          max gap 500 ms
+  With the resolution multiplier the host gets a scroll update every few
+  ms instead of a jump every few hundred ms - that is the 'smooth' part.

@@ -1,0 +1,12 @@
+# Build output
+build/
+
+# ST libraries, fetched by scripts/fetch_deps.sh
+third_party/
+
+# Python
+__pycache__/
+*.pyc
+
+# Calibration recordings
+*.csv

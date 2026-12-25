@@ -1,0 +1,108 @@
+/*
+ * config.h - Everything you are likely to want to tune, in one place.
+ *
+ * Geometry values marked PLACEHOLDER have not been measured on a real
+ * SlimBlade yet.  Run the firmware with RAW_SENSOR_REPORT=1 and
+ * sim/calibrate.py to find the real ones (see docs/calibration.md).
+ */
+#ifndef CONFIG_H
+#define CONFIG_H
+
+/* ------------------------------------------------------------------------
+ * Ball and sensors
+ *
+ * Frame (seen from above, as the user): +x right, +y away from the user,
+ * +z up.  Azimuth is measured counter-clockwise from +x, so 90 = far side,
+ * 180 = left side.  Elevation is the angle of the imaged spot above (+) or
+ * below (-) the ball's equator.  See docs/math.md for roll and mirror.
+ * --------------------------------------------------------------------- */
+#define BALL_RADIUS_MM            27.5f   /* 55 mm ball. PLACEHOLDER: measure */
+#define SENSOR_CPI                2000.0f /* must match ADNS7550_RESOLUTION   */
+
+/* Sensor A: the one on the far side of the ball (north). */
+#define SENSOR_A_AZIMUTH_DEG      90.0f
+#define SENSOR_A_ELEVATION_DEG   -45.0f   /* PLACEHOLDER */
+#define SENSOR_A_ROLL_DEG          0.0f   /* PLACEHOLDER */
+#define SENSOR_A_MIRROR            0      /* PLACEHOLDER */
+#define SENSOR_A_SCALE             1.0f   /* PLACEHOLDER */
+
+/* Sensor B: the one on the user's left (west). */
+#define SENSOR_B_AZIMUTH_DEG     180.0f
+#define SENSOR_B_ELEVATION_DEG   -45.0f   /* PLACEHOLDER */
+#define SENSOR_B_ROLL_DEG          0.0f   /* PLACEHOLDER */
+#define SENSOR_B_MIRROR            0      /* PLACEHOLDER */
+#define SENSOR_B_SCALE             1.0f   /* PLACEHOLDER */
+
+/* ------------------------------------------------------------------------
+ * Output feel
+ * --------------------------------------------------------------------- */
+/* Pointer counts per inch of ball surface travel (at the top of the ball).
+ * The host's own speed / acceleration setting still applies on top. */
+#define POINTER_CPI               1000.0f
+
+/* Degrees of twist for one scroll-wheel notch.  With high-resolution
+ * scrolling the host still receives 120 small steps per notch. */
+#define SCROLL_DEG_PER_NOTCH      15.0f
+
+#define POINTER_INVERT_X          0
+#define POINTER_INVERT_Y          0
+#define SCROLL_INVERT             0       /* 0: clockwise twist scrolls down */
+
+/* ------------------------------------------------------------------------
+ * Buttons: which HID button each switch (board silkscreen S1..S4) sends.
+ * PLACEHOLDER: check which corner each switch is in on your unit.
+ * --------------------------------------------------------------------- */
+#define HID_BUTTON_LEFT           0x01
+#define HID_BUTTON_RIGHT          0x02
+#define HID_BUTTON_MIDDLE         0x04
+#define HID_BUTTON_BACK           0x08
+#define HID_BUTTON_FORWARD        0x10
+
+#define BUTTON_S1_ACTION          HID_BUTTON_LEFT
+#define BUTTON_S2_ACTION          HID_BUTTON_RIGHT
+#define BUTTON_S3_ACTION          HID_BUTTON_BACK
+#define BUTTON_S4_ACTION          HID_BUTTON_MIDDLE
+
+#define BUTTON_DEBOUNCE_MS        5
+
+/* ------------------------------------------------------------------------
+ * Intent gating (point OR scroll, never both at once) - see motion.h
+ * --------------------------------------------------------------------- */
+#define GATING_ENABLED            1       /* 0 = output pointer and scroll freely */
+#define GATING_DECIDE_ANGLE_DEG   0.6f    /* rotation collected before deciding  */
+#define GATING_SCROLL_RATIO       1.0f    /* scroll if |twist| > ratio * |roll|  */
+#define GATING_RELEASE_MS         120     /* stillness that ends a gesture       */
+#define GATING_STILL_DEG_PER_MS   0.005f  /* slower than this counts as still    */
+
+/* ------------------------------------------------------------------------
+ * Sensor driver
+ * --------------------------------------------------------------------- */
+/* H_RESOLUTION (0x36) value.  0x1a = H_RES_EN | 2000 cpi.
+ * 0x12 = 400, 0x14 = 800, 0x16 = 1200, 0x18 = 1600, 0x1a = 2000 cpi. */
+#define ADNS7550_RESOLUTION       0x1a
+
+/* Laser power.  The ADNS-7550 datasheet requires each unit to be
+ * calibrated so the beam stays under 506 uW (IEC 60825-1 Class 1).  The
+ * original firmware probably keeps per-unit values in the IS24C08 EEPROM
+ * on the sensor I2C lines - read those out and use them here.
+ * Until then use the LOWEST current setting.  Do not raise these values
+ * without measuring the optical power.
+ *   LASER_CTRL0 (0x1a) bits 7:6 = range, LASER_CTRL1 (0x1f) = complement
+ *   LSRPWR_CFG0 (0x1c) = current,        LSRPWR_CFG1 (0x1d) = complement */
+#define ADNS7550_LASER_CTRL0      0x00    /* range 00: ~0.9-3 mA (lowest) */
+#define ADNS7550_LASER_CTRL1      0xc0    /* complement of range bits      */
+#define ADNS7550_LSRPWR_CFG0      0x00    /* minimum current in range      */
+#define ADNS7550_LSRPWR_CFG1      0xff    /* complement                    */
+
+/* ------------------------------------------------------------------------
+ * Debug / calibration
+ * --------------------------------------------------------------------- */
+/* 1 = send raw sensor counts instead of pointer data:
+ *     X = A_x, Y = A_y, wheel = B_x, pan = B_y (all 16-bit).
+ * The cursor will behave strangely; this is for sim/calibrate.py only.
+ * Can also be set from the command line:  make RAW_SENSOR_REPORT=1  */
+#ifndef RAW_SENSOR_REPORT
+#define RAW_SENSOR_REPORT         0
+#endif
+
+#endif /* CONFIG_H */
