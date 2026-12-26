@@ -143,23 +143,10 @@ bool adns7550_motion_pending(const adns7550_t *s)
     return HAL_GPIO_ReadPin(s->motion_port, s->motion_pin) == GPIO_PIN_RESET;
 }
 
-/*
- * Motion burst: after the 0x42 address the sensor streams Motion,
- * Delta_X_L, Delta_Y_L, Delta_XY_H, ... ; we stop after the fourth byte.
- * Takes about 70 us at 656 kHz.
- */
-void adns7550_read_motion(adns7550_t *s, adns7550_motion_t *m)
+/* Decode the first four bytes of a motion burst. */
+static void decode_burst(const uint8_t b[4], adns7550_motion_t *m)
 {
-    chip_select(s);
-    transfer(s, REG_MOTION_BURST);
-    board_delay_us(T_SRAD_US);
-    uint8_t motion = transfer(s, 0x00);
-    uint8_t x_low = transfer(s, 0x00);
-    uint8_t y_low = transfer(s, 0x00);
-    uint8_t xy_high = transfer(s, 0x00);
-    chip_deselect(s);
-    board_delay_us(T_BEXIT_US);
-
+    uint8_t motion = b[0], x_low = b[1], y_low = b[2], xy_high = b[3];
     uint16_t x_raw = (uint16_t)(((xy_high & 0xf0) << 4) | x_low);
     uint16_t y_raw = (uint16_t)(((xy_high & 0x0f) << 8) | y_low);
 
@@ -169,4 +156,108 @@ void adns7550_read_motion(adns7550_t *s, adns7550_motion_t *m)
     m->overflow = (motion & MOTION_BIT_OVF) != 0;
     m->laser_fault = (motion & MOTION_BIT_FAULT) != 0 ||
                      (motion & MOTION_BIT_LP_VALID) == 0;
+}
+
+static const adns7550_motion_t no_motion = {0, 0, false, false};
+
+/*
+ * Motion burst on up to two sensors at once.
+ *
+ * After the 0x42 address each sensor streams Motion, Delta_X_L, Delta_Y_L,
+ * Delta_XY_H, ...; we stop after the fourth byte.  The two sensors sit on
+ * separate SPI peripherals running at the same clock, so every byte is
+ * started on both and then collected from both: the pair takes as long as
+ * one sensor would.  Registers are used directly (not HAL_SPI_*) because
+ * the HAL's per-call overhead is several microseconds per byte.
+ */
+static void burst_pair(adns7550_t *a, adns7550_t *b, uint8_t out_a[4], uint8_t out_b[4])
+{
+    SPI_TypeDef *spi[2] = {a ? a->spi->Instance : NULL, b ? b->spi->Instance : NULL};
+    uint8_t *out[2] = {out_a, out_b};
+
+    for (int i = 0; i < 2; i++) {
+        if (spi[i]) {
+            while (spi[i]->SR & SPI_SR_RXNE) {
+                (void)spi[i]->DR;               /* drop any stale byte */
+            }
+        }
+    }
+    if (a) {
+        chip_select(a);
+    }
+    if (b) {
+        chip_select(b);
+    }
+
+    for (int n = 0; n < 5; n++) {               /* address byte + 4 data bytes */
+        if (n == 1) {
+            board_delay_us(T_SRAD_US);          /* address -> first data bit */
+        }
+        uint8_t tx = (n == 0) ? REG_MOTION_BURST : 0x00;
+        for (int i = 0; i < 2; i++) {
+            if (spi[i]) {
+                while (!(spi[i]->SR & SPI_SR_TXE)) {
+                }
+                *(volatile uint8_t *)&spi[i]->DR = tx;
+            }
+        }
+        for (int i = 0; i < 2; i++) {
+            if (spi[i]) {
+                while (!(spi[i]->SR & SPI_SR_RXNE)) {
+                }
+                uint8_t rx = *(volatile uint8_t *)&spi[i]->DR;
+                if (n > 0) {
+                    out[i][n - 1] = rx;
+                }
+            }
+        }
+    }
+
+    if (a) {
+
+        chip_deselect(a);
+
+    }
+    if (b) {
+        chip_deselect(b);
+    }
+    board_delay_us(T_BEXIT_US);
+}
+
+void adns7550_read_motion(adns7550_t *s, adns7550_motion_t *m)
+{
+    uint8_t burst[4];
+    burst_pair(s, NULL, burst, NULL);
+    decode_burst(burst, m);
+}
+
+bool adns7550_read_motion_pair(adns7550_t *a, adns7550_t *b,
+                               adns7550_motion_t *ma, adns7550_motion_t *mb)
+{
+    bool read_a = a->ok && adns7550_motion_pending(a);
+    bool read_b = b->ok && adns7550_motion_pending(b);
+    *ma = no_motion;
+    *mb = no_motion;
+
+    if (a->spi->Instance == b->spi->Instance) {     /* shared bus: one at a time */
+        if (read_a) {
+            adns7550_read_motion(a, ma);
+        }
+        if (read_b) {
+            adns7550_read_motion(b, mb);
+        }
+        return read_a || read_b;
+    }
+    if (!read_a && !read_b) {
+        return false;
+    }
+    uint8_t burst_a[4], burst_b[4];
+    burst_pair(read_a ? a : NULL, read_b ? b : NULL, burst_a, burst_b);
+    if (read_a) {
+        decode_burst(burst_a, ma);
+    }
+    if (read_b) {
+        decode_burst(burst_b, mb);
+    }
+    return true;
 }

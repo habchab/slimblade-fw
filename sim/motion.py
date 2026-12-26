@@ -15,6 +15,10 @@ Two jobs:
    start of each movement, whether the user means to POINT or to SCROLL
    and then outputs only that until the ball has been still for a while.
    GATING_FREE disables this and outputs everything (for comparison).
+
+   pointer_first: while undecided, motion that so far looks like pointing
+   is output at once instead of being held back (no start-up delay for
+   the pointer).  Motion that looks like a twist is still held back.
 """
 
 import math
@@ -31,6 +35,7 @@ class MotionConfig:
                  pointer_cpi=1000.0,          # output counts per inch of ball surface
                  scroll_deg_per_detent=15.0,  # twist needed for one wheel notch
                  gating=GATING_LOCK,
+                 pointer_first=True,          # output pointer motion before deciding
                  decide_angle_deg=0.6,        # motion collected before deciding
                  scroll_ratio=1.0,            # |twist| must exceed ratio * |roll|
                  release_ms=120,              # stillness that ends a gesture
@@ -38,6 +43,7 @@ class MotionConfig:
         self.pointer_per_rad = ball_radius_mm * pointer_cpi / 25.4
         self.wheel_per_rad = WHEEL_HIRES_PER_DETENT / math.radians(scroll_deg_per_detent)
         self.gating = gating
+        self.pointer_first = pointer_first
         self.decide_angle = math.radians(decide_angle_deg)
         self.scroll_ratio = scroll_ratio
         self.release_ms = release_ms
@@ -62,6 +68,7 @@ class MotionProcessor:
         self.cfg = cfg
         self.mode = IDLE
         self.pending = [0.0, 0.0, 0.0]   # rotation collected while deciding
+        self.sent = [0.0, 0.0]           # of which already output (pointer_first)
         self.still_ms = 0
         self.cx, self.cy, self.cw = Carry(), Carry(), Carry()
 
@@ -82,15 +89,22 @@ class MotionProcessor:
             self.pending = [p + t for p, t in zip(self.pending, theta)]
             roll = math.hypot(self.pending[0], self.pending[1])
             spin = abs(self.pending[2])
+            looks_like_scroll = spin > cfg.scroll_ratio * roll
+            unsent = [self.pending[0] - self.sent[0], self.pending[1] - self.sent[1], 0.0]
             if math.hypot(roll, spin) >= cfg.decide_angle:
-                # Decide, then release the collected motion so none is lost.
-                if spin > cfg.scroll_ratio * roll:
+                # Decide, then release the collected (unsent) motion so none is lost.
+                if looks_like_scroll:
                     self.mode, twist = SCROLL, self.pending[2]
                 else:
-                    self.mode, point = POINTER, self.pending
+                    self.mode, point = POINTER, unsent
                 self.pending = [0.0, 0.0, 0.0]
+                self.sent = [0.0, 0.0]
+            elif cfg.pointer_first and not looks_like_scroll:
+                point = unsent                           # probably pointing: send now
+                self.sent = self.pending[:2]
             elif self.still_ms >= cfg.release_ms:
                 self.pending = [0.0, 0.0, 0.0]          # tiny jitter: discard
+                self.sent = [0.0, 0.0]
 
         else:
             if self.mode == POINTER:

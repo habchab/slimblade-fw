@@ -128,7 +128,7 @@ slow motion still adds up to whole counts.
 People never twist about a perfectly vertical axis. The simulation assumes
 20% roll per axis while twisting and 8% twist while rolling. Mapping all
 three axes straight to output makes the pointer wander while scrolling;
-the simulation shows that in 93% of twists. Instead, at the start of each
+the simulation shows that in about 90% of twists. Instead, at the start of each
 movement `motion.c` collects 0.6° of rotation and decides:
 
 * |twist| > ratio × |roll| → **scroll** mode: only θ_z is output;
@@ -137,3 +137,14 @@ movement `motion.c` collects 0.6° of rotation and decides:
 The collected rotation is then released, so nothing is lost. The mode is
 held until the ball has been still for 120 ms. At 100°/s the decision takes
 about 6 ms.
+
+**Pointer-first** (`GATING_POINTER_FIRST`, on by default). While
+undecided, rotation that so far looks like pointing (|twist| ≤ ratio ×
+|roll|) is output at once, and the decision later releases only what has
+not been sent yet. At the slow start of a hand movement, 0.6° can take
+tens of milliseconds, and the cursor no longer waits for it.
+
+A twist looks like scrolling from its first sample, so it is still held
+back. Only a twist that starts out looking like a roll can leak pointer
+motion, at most decide_angle's worth. The simulation measured no leak at
+all.

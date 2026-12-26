@@ -7,7 +7,10 @@ rotation**:
 
 * rolling the ball moves the pointer;
 * twisting it about the vertical axis scrolls, **smoothly**, using HID
-  high-resolution scrolling (1/120-notch steps at 1000 reports/s).
+  high-resolution scrolling (1/120-notch steps at 1000 reports/s);
+* **low latency**: each frame the sensors are read just before the host
+  polls (~0.1 ms data age instead of ~0.65 ms), both at once, and the
+  pointer starts moving without waiting for the point/scroll decision.
 
 > Status: written and simulated, **not yet built or run on hardware**.
 > Pin assignments for buttons/LED and the sensor geometry are
@@ -30,7 +33,9 @@ only, which limits it to ~125 reports/s. See
 * [docs/math.md](docs/math.md): derivation of the 4×3 sensor model,
   least-squares estimate, consistency residual and intent gating.
 * [docs/simulation.md](docs/simulation.md): what the simulation shows
-  (accuracy, calibration, cross-talk, smoothness).
+  (accuracy, calibration, cross-talk, smoothness, report timing).
+* [docs/latency.md](docs/latency.md): where the latency goes and what the
+  firmware does about it.
 * [docs/calibration.md](docs/calibration.md): finding the real sensor
   geometry from recorded data.
 * [docs/hardware.md](docs/hardware.md): teardown notes, connector pinout,
@@ -44,8 +49,9 @@ only, which limits it to ~125 reports/s. See
     src/
       config.h               ← all tunables: geometry, feel, gating, laser
       board.h / board.c      ← pin map (PLACEHOLDERS), clocks, SPI
-      main.c                 1 kHz loop: read → estimate → gate → report
-      adns7550.c             sensor driver
+      main.c                 per USB frame: read → estimate → gate → report
+      frame_sync.c           times the read to just before the host's poll (portable C)
+      adns7550.c             sensor driver (both sensors read at once)
       rotation.c             3-D rotation estimator (portable C)
       motion.c               pointer/scroll conversion + gating (portable C)
       buttons.c              debounced switches
@@ -54,9 +60,10 @@ only, which limits it to ~125 reports/s. See
     sim/
       geometry.py            reference implementation of rotation.c
       motion.py              reference implementation of motion.c
+      frame_sync.py          reference implementation of frame_sync.c
       simulate.py            experiments (stdlib only)
       calibrate.py           record raw counts over hidraw, fit geometry
-    tests/test_math.c        host unit tests for rotation.c / motion.c
+    tests/test_math.c        host unit tests for rotation.c / motion.c / frame_sync.c
 
 ## Building (once the environment is set up)
 

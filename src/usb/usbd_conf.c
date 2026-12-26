@@ -128,7 +128,7 @@ USBD_StatusTypeDef USBD_LL_Init(USBD_HandleTypeDef *pdev)
     usb_pcd.Init.speed = PCD_SPEED_FULL;
     usb_pcd.Init.dma_enable = DISABLE;
     usb_pcd.Init.phy_itface = PCD_PHY_EMBEDDED;
-    usb_pcd.Init.Sof_enable = DISABLE;
+    usb_pcd.Init.Sof_enable = ENABLE;     /* frame timing: see frame_sync.h */
     usb_pcd.Init.low_power_enable = DISABLE;
     usb_pcd.Init.lpm_enable = DISABLE;
     usb_pcd.Init.vbus_sensing_enable = DISABLE;   /* PA9 left free */

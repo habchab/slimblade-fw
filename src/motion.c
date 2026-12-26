@@ -28,6 +28,7 @@ void motion_init(motion_processor_t *mp, const motion_config_t *cfg)
 
     mp->mode = MOTION_IDLE;
     mp->pending[0] = mp->pending[1] = mp->pending[2] = 0.0f;
+    mp->sent[0] = mp->sent[1] = 0.0f;
     mp->still_ms = 0;
     mp->carry_x = mp->carry_y = mp->carry_wheel = 0.0f;
 }
@@ -60,20 +61,31 @@ void motion_update(motion_processor_t *mp, const float theta[3], uint32_t dt_ms,
         float roll = hypotf(mp->pending[0], mp->pending[1]);
         float spin = fabsf(mp->pending[2]);
 
+        bool looks_like_scroll = spin > cfg->scroll_ratio * roll;
+
         if (hypotf(roll, spin) >= mp->decide_angle_rad) {
-            /* Decide, then release what was collected so nothing is lost. */
-            if (spin > cfg->scroll_ratio * roll) {
+            /* Decide, then release what was collected (and not yet sent)
+             * so nothing is lost. */
+            if (looks_like_scroll) {
                 mp->mode = MOTION_SCROLL;
                 twist = mp->pending[2];
             } else {
                 mp->mode = MOTION_POINTER;
-                point[0] = mp->pending[0];
-                point[1] = mp->pending[1];
+                point[0] = mp->pending[0] - mp->sent[0];
+                point[1] = mp->pending[1] - mp->sent[1];
             }
             mp->pending[0] = mp->pending[1] = mp->pending[2] = 0.0f;
+            mp->sent[0] = mp->sent[1] = 0.0f;
+        } else if (cfg->pointer_first && !looks_like_scroll) {
+            /* Probably pointing: output what was collected so far now. */
+            point[0] = mp->pending[0] - mp->sent[0];
+            point[1] = mp->pending[1] - mp->sent[1];
+            mp->sent[0] = mp->pending[0];
+            mp->sent[1] = mp->pending[1];
         } else if (mp->still_ms >= cfg->release_ms) {
             /* Only a tiny jitter happened: forget it. */
             mp->pending[0] = mp->pending[1] = mp->pending[2] = 0.0f;
+            mp->sent[0] = mp->sent[1] = 0.0f;
         }
 
     } else {

@@ -78,6 +78,14 @@ void board_init(void);
 /* Busy-wait for a number of microseconds (uses the DWT cycle counter). */
 void board_delay_us(uint32_t us);
 
+/* Free-running CPU cycle counter (84 per microsecond, wraps every 51 s).
+ * Differences are correct across the wrap if computed as uint32_t. */
+#define BOARD_CYCLES_PER_US     84u     /* SYSCLK, see clock_init() */
+static inline uint32_t board_cycles(void)
+{
+    return DWT->CYCCNT;
+}
+
 void board_led(bool on);
 
 /* Halt with a fast-blinking LED.  Used for unrecoverable errors. */

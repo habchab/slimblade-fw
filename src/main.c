@@ -1,9 +1,10 @@
 /*
  * main.c - Dual-sensor trackball firmware.
  *
- * Every millisecond:
+ * Once per 1 ms USB frame, timed to finish just before the host polls
+ * (see frame_sync.h and docs/latency.md):
  *
- *   sensors --SPI--> raw counts {A_x, A_y, B_x, B_y}
+ *   sensors --SPI--> raw counts {A_x, A_y, B_x, B_y}   (both read at once)
  *           --rotation.c--> ball rotation (theta_x, theta_y, theta_z)
  *           --motion.c-->   pointer dx/dy + high-resolution wheel
  *           --usb-->        HID report to the host (1000 reports/s)
@@ -19,6 +20,7 @@
 #include "board.h"
 #include "buttons.h"
 #include "config.h"
+#include "frame_sync.h"
 #include "motion.h"
 #include "rotation.h"
 #include "usb/usb_hid_trackball.h"
@@ -61,6 +63,7 @@ static const motion_config_t motion_config = {
     .pointer_cpi = POINTER_CPI,
     .scroll_deg_per_notch = SCROLL_DEG_PER_NOTCH,
     .gating_enabled = GATING_ENABLED,
+    .pointer_first = GATING_POINTER_FIRST,
     .decide_angle_deg = GATING_DECIDE_ANGLE_DEG,
     .scroll_ratio = GATING_SCROLL_RATIO,
     .release_ms = GATING_RELEASE_MS,
@@ -70,22 +73,79 @@ static const motion_config_t motion_config = {
     .invert_scroll = SCROLL_INVERT,
 };
 
-/* Read one sensor's counts into out[0..1].  Leaves zeros if the sensor
- * has nothing new, failed to start, or reports lost/invalid data. */
-static void read_sensor(adns7550_t *sensor, int16_t out[2])
+static const frame_sync_config_t frame_sync_config = {
+    .guard_min_us = FRAME_SYNC_GUARD_MIN_US,
+    .guard_max_us = FRAME_SYNC_GUARD_MAX_US,
+    .guard_step_up_us = FRAME_SYNC_GUARD_STEP_UP_US,
+    .guard_relax_frames = FRAME_SYNC_RELAX_FRAMES,
+};
+
+static frame_sync_t frame_sync;
+
+/* Read both sensors at once into counts[0..3] = {A_x, A_y, B_x, B_y}.
+ * A sensor with nothing new, or reporting lost/invalid data, gives zeros.
+ * Returns true if the SPI read was done (false: nothing was pending). */
+static bool read_sensors(int16_t counts[4])
 {
-    out[0] = 0;
-    out[1] = 0;
-    if (!sensor->ok || !adns7550_motion_pending(sensor)) {
-        return;
+    adns7550_motion_t m[2];
+    bool did_read = adns7550_read_motion_pair(&sensor_a, &sensor_b, &m[0], &m[1]);
+    for (int i = 0; i < 2; i++) {
+        bool valid = !m[i].overflow && !m[i].laser_fault;
+        counts[2 * i] = valid ? m[i].dx : 0;
+        counts[2 * i + 1] = valid ? m[i].dy : 0;
     }
-    adns7550_motion_t m;
-    adns7550_read_motion(sensor, &m);
-    if (m.overflow || m.laser_fault) {
-        return;
+    return did_read;
+}
+
+/*
+ * Wait until it is time to read the sensors, and return how many
+ * milliseconds have passed since the previous time (normally 1).
+ *
+ * While USB is configured, this is once per frame at the moment
+ * frame_sync picked.  Without SOFs (not enumerated, or suspended) it falls
+ * back to every 2 ms on the SysTick, so the sensors are still drained.
+ */
+static uint32_t wait_for_read_time(void)
+{
+    static uint32_t last_frame;
+    static uint32_t last_run_ms;
+
+    for (;;) {
+        uint32_t phase_cycles, wait_cycles;
+        if (hid_take_collection(&phase_cycles, &wait_cycles)) {
+            frame_sync_report_collected(&frame_sync, phase_cycles / BOARD_CYCLES_PER_US,
+                                        wait_cycles / BOARD_CYCLES_PER_US);
+        }
+
+        uint32_t frame, sof_cycles;
+        hid_frame_timing(&frame, &sof_cycles);
+        uint32_t now_ms = HAL_GetTick();
+
+        if (frame != last_frame) {
+            uint32_t start = frame_sync_start_us(&frame_sync) * BOARD_CYCLES_PER_US;
+            while (board_cycles() - sof_cycles < start) {
+                /* Busy-wait: much finer than any timer interrupt would be.
+                 * USB interrupts still run.  Stop if the next SOF came. */
+                uint32_t f, s;
+                hid_frame_timing(&f, &s);
+                if (f != frame) {
+                    break;
+                }
+            }
+            uint32_t frames = frame - last_frame;
+            last_frame = frame;
+            last_run_ms = now_ms;
+            return (frames > 0 && frames < 1000) ? frames : 1;
+        }
+
+        if (now_ms - last_run_ms >= 2) {
+            uint32_t ms = now_ms - last_run_ms;
+            last_run_ms = now_ms;
+            return ms < 1000 ? ms : 1000;
+        }
+
+        __WFI();            /* sleep until the next interrupt (SOF, SysTick) */
     }
-    out[0] = m.dx;
-    out[1] = m.dy;
 }
 
 static void update_led(bool sensors_ok, uint32_t now_ms)
@@ -114,27 +174,19 @@ int main(void)
     motion_processor_t motion;
     motion_init(&motion, &motion_config);
 
+    frame_sync_init(&frame_sync, &frame_sync_config);
+
     USBD_Init(&usb_device, &usb_descriptors, DEVICE_FS);
     USBD_RegisterClass(&usb_device, &usb_hid_trackball_class);
     USBD_Start(&usb_device);
 
-    uint32_t last_ms = HAL_GetTick();
-
     for (;;) {
-        /* Sleep until the next interrupt; run once per millisecond tick. */
-        __WFI();
-        uint32_t now_ms = HAL_GetTick();
-        if (now_ms == last_ms) {
-            continue;
-        }
-        uint32_t dt_ms = now_ms - last_ms;
-        last_ms = now_ms;
+        uint32_t dt_ms = wait_for_read_time();
+        uint32_t work_start = board_cycles();
 
-        /* Read both sensors back to back (~150 us) so they describe the
-         * same moment as closely as possible. */
+        /* Both sensors are read at the same moment (separate SPI buses). */
         int16_t counts[4];
-        read_sensor(&sensor_a, &counts[0]);
-        read_sensor(&sensor_b, &counts[2]);
+        bool did_read = read_sensors(counts);
 
         uint8_t buttons = buttons_update();
 
@@ -153,6 +205,12 @@ int main(void)
 #endif
 
         hid_flush(&usb_device, buttons);
-        update_led(sensors_ok, now_ms);
+
+        /* Time the sensor-read-to-armed path, but only when the sensors
+         * were actually read: that is the case the schedule must fit. */
+        if (did_read) {
+            frame_sync_work_done(&frame_sync, (board_cycles() - work_start) / BOARD_CYCLES_PER_US);
+        }
+        update_led(sensors_ok, HAL_GetTick());
     }
 }

@@ -18,6 +18,14 @@
  *     that until the ball has been still for release_ms.  The collected
  *     rotation is released after the decision, so nothing is lost; at
  *     normal speeds the decision takes a few milliseconds.
+ *
+ *     pointer_first (lowest latency): while undecided, as long as the
+ *     collected motion looks like pointing, it is output at once instead
+ *     of being held back.  A slow pointer movement then starts moving the
+ *     cursor with no delay.  Twists look like scrolling from their first
+ *     sample, so they are still held back; only a twist that starts out
+ *     looking like a roll leaks a little pointer motion (bounded by
+ *     decide_angle) before it is recognised.
  */
 #ifndef MOTION_H
 #define MOTION_H
@@ -38,6 +46,7 @@ typedef struct {
     float pointer_cpi;            /* output counts per inch of ball surface */
     float scroll_deg_per_notch;
     bool gating_enabled;
+    bool pointer_first;           /* output pointer motion before deciding  */
     float decide_angle_deg;
     float scroll_ratio;
     uint32_t release_ms;
@@ -62,6 +71,7 @@ typedef struct {
     /* state */
     motion_mode_t mode;
     float pending[3];             /* rotation collected while deciding (rad) */
+    float sent[2];                /* of which already output (pointer_first) */
     uint32_t still_ms;
     float carry_x, carry_y, carry_wheel;
 } motion_processor_t;

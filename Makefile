@@ -36,6 +36,7 @@ APP_SRC := \
 	src/adns7550.c \
 	src/rotation.c \
 	src/motion.c \
+	src/frame_sync.c \
 	src/buttons.c \
 	src/stm32f4xx_it.c \
 	src/startup_stm32f401.c \
@@ -132,9 +133,10 @@ dfu: $(BUILD)/$(TARGET).bin
 test: $(BUILD)/host/test_math
 	$(BUILD)/host/test_math
 
-$(BUILD)/host/test_math: tests/test_math.c src/rotation.c src/motion.c src/rotation.h src/motion.h
+TEST_SRC := src/rotation.c src/motion.c src/frame_sync.c
+$(BUILD)/host/test_math: tests/test_math.c $(TEST_SRC) $(TEST_SRC:.c=.h)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Isrc tests/test_math.c src/rotation.c src/motion.c -lm -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Isrc tests/test_math.c $(TEST_SRC) -lm -o $@
 
 .PHONY: sim
 sim:

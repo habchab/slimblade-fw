@@ -13,7 +13,11 @@
  *
  * Usage from the main loop:
  *     hid_queue_motion(dx, dy, wheel_hires, 0);   // as often as you like
- *     hid_flush(&usb_device, buttons);            // once per millisecond
+ *     hid_flush(&usb_device, buttons);            // once per USB frame
+ *
+ * The class also time-stamps every start-of-frame, every report it arms
+ * and every report the host collects, so the main loop can schedule the
+ * sensor read just before the host's poll (see frame_sync.h).
  */
 #ifndef USB_HID_TRACKBALL_H
 #define USB_HID_TRACKBALL_H
@@ -39,5 +43,16 @@ bool hid_flush(USBD_HandleTypeDef *pdev, uint8_t buttons);
 
 /* True once the host has switched on high-resolution wheel scrolling. */
 bool hid_hires_wheel_enabled(void);
+
+/*
+ * Timing, for frame_sync.  All times are DWT cycle counts (board_cycles()).
+ */
+/* Number of USB frames (SOFs) seen so far, and the time of the latest. */
+void hid_frame_timing(uint32_t *frame_count, uint32_t *sof_cycles);
+
+/* If the host collected a report since the last call: how long after its
+ * frame's SOF, and how long after hid_flush() armed it.  Returns false if
+ * nothing was collected. */
+bool hid_take_collection(uint32_t *phase_cycles, uint32_t *wait_cycles);
 
 #endif /* USB_HID_TRACKBALL_H */

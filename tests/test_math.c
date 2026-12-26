@@ -1,5 +1,6 @@
 /*
- * test_math.c - Host-side unit tests for rotation.c and motion.c.
+ * test_math.c - Host-side unit tests for rotation.c, motion.c and
+ *               frame_sync.c.
  *
  *     make test
  *
@@ -10,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "frame_sync.h"
 #include "motion.h"
 #include "rotation.h"
 
@@ -119,7 +121,8 @@ static motion_config_t default_motion(bool gating)
 {
     motion_config_t cfg = {
         .ball_radius_mm = R, .pointer_cpi = 1000.0f, .scroll_deg_per_notch = 15.0f,
-        .gating_enabled = gating, .decide_angle_deg = 0.6f, .scroll_ratio = 1.0f,
+        .gating_enabled = gating, .pointer_first = false,
+        .decide_angle_deg = 0.6f, .scroll_ratio = 1.0f,
         .release_ms = 120, .still_deg_per_ms = 0.005f,
         .invert_x = false, .invert_y = false, .invert_scroll = false,
     };
@@ -187,6 +190,108 @@ static void test_slow_motion_is_not_lost(void)
     CHECK(abs(total.dx - 100) <= 1, "dx %d, expected 100", (int)total.dx);
 }
 
+/*
+ * pointer_first: a slow roll of 0.01 deg/ms needs 60 ms to reach the
+ * 0.6 deg decision angle.  Without pointer_first the cursor does not move
+ * for those 60 ms; with it, it moves from the start.
+ * After 30 ms: 0.3 deg = 5.236e-3 rad * 27.5 mm / 25.4 * 1000 = 5.67 -> 5.
+ */
+static void test_pointer_first_has_no_start_delay(void)
+{
+    float per_ms[3] = {0.0f, (float)(0.01 * DEG), 0.0f};
+    for (int first = 0; first <= 1; first++) {
+        motion_config_t cfg = default_motion(true);
+        cfg.pointer_first = first;
+        motion_processor_t mp;
+        motion_init(&mp, &cfg);
+
+        motion_output_t early = run(&mp, per_ms, 30);
+        int expected = first ? 5 : 0;
+        CHECK(early.dx == expected, "pointer_first=%d: dx %d after 30 ms, expected %d",
+              first, (int)early.dx, expected);
+
+        /* Either way the whole 10 deg arrives in the end: 189 counts. */
+        motion_output_t rest = run(&mp, per_ms, 970);
+        CHECK(abs(early.dx + rest.dx - 189) <= 1, "pointer_first=%d: total dx %d, expected 189",
+              first, (int)(early.dx + rest.dx));
+    }
+}
+
+/* pointer_first must not let a twist move the pointer. */
+static void test_pointer_first_twist_does_not_point(void)
+{
+    motion_config_t cfg = default_motion(true);
+    cfg.pointer_first = true;
+    motion_processor_t mp;
+    motion_init(&mp, &cfg);
+
+    float per_ms[3] = {(float)(0.003 * DEG), 0.0f, (float)(0.03 * DEG)};
+    motion_output_t total = run(&mp, per_ms, 1000);
+    CHECK(abs(total.wheel_hires - 240) <= 1, "wheel %d, expected 240", (int)total.wheel_hires);
+    CHECK(total.dx == 0 && total.dy == 0, "pointer moved during a twist (%d, %d)",
+          (int)total.dx, (int)total.dy);
+}
+
+static const frame_sync_config_t sync_cfg = {
+    .guard_min_us = 20, .guard_max_us = 300, .guard_step_up_us = 25, .guard_relax_frames = 500,
+};
+
+static void test_frame_sync_schedule(void)
+{
+    frame_sync_t fs;
+    frame_sync_init(&fs, &sync_cfg);
+    CHECK(frame_sync_start_us(&fs) == 0, "unknown phase should start at the SOF");
+    CHECK(fs.guard_us == 150, "initial guard %u, expected 150", (unsigned)fs.guard_us);
+
+    /* Host polls 300 us into the frame, work takes 60 us:
+     * start = 300 - 60 - 150 = 90 us after the SOF. */
+    frame_sync_work_done(&fs, 60);
+    frame_sync_report_collected(&fs, 300, 0);
+    CHECK(frame_sync_start_us(&fs) == 90, "start %u, expected 90", (unsigned)frame_sync_start_us(&fs));
+    CHECK(frame_sync_expected_age_us(&fs) == 210, "age %u, expected 210",
+          (unsigned)frame_sync_expected_age_us(&fs));
+
+    /* An earlier poll is adopted at once: 50 - 60 - 150 = -160, i.e.
+     * 840 us after the previous SOF. */
+    frame_sync_report_collected(&fs, 50, 150);
+    CHECK(frame_sync_start_us(&fs) == 840, "start %u, expected 840", (unsigned)frame_sync_start_us(&fs));
+
+    /* A later poll is followed only slowly (1/64 per report). */
+    frame_sync_report_collected(&fs, 690, 150);
+    CHECK(fs.poll_phase_q4 >> 4 == 60, "phase %u, expected 60", (unsigned)(fs.poll_phase_q4 >> 4));
+}
+
+static void test_frame_sync_guard_adapts(void)
+{
+    frame_sync_t fs;
+    frame_sync_init(&fs, &sync_cfg);
+    frame_sync_report_collected(&fs, 400, 0);           /* learn the phase */
+
+    /* A report that waited a whole extra frame missed its poll. */
+    frame_sync_report_collected(&fs, 400, 150 + 1000);
+    CHECK(fs.misses == 1 && fs.guard_us == 175, "miss: guard %u, expected 175", (unsigned)fs.guard_us);
+    for (int i = 0; i < 20; i++) {
+        frame_sync_report_collected(&fs, 400, 1200);
+    }
+    CHECK(fs.guard_us == 300, "guard %u, expected the 300 maximum", (unsigned)fs.guard_us);
+
+    /* 500 hits in a row shrink it by 1 us. */
+    for (int i = 0; i < 500; i++) {
+        frame_sync_report_collected(&fs, 400, 300);
+    }
+    CHECK(fs.guard_us == 299, "guard %u, expected 299", (unsigned)fs.guard_us);
+    for (int i = 0; i < 500 * 400; i++) {
+        frame_sync_report_collected(&fs, 400, 30);
+    }
+    CHECK(fs.guard_us == 20, "guard %u, expected the 20 minimum", (unsigned)fs.guard_us);
+
+    /* Work time follows the slowest run at once and decays slowly. */
+    frame_sync_work_done(&fs, 80);
+    frame_sync_work_done(&fs, 10);
+    CHECK(frame_sync_expected_age_us(&fs) == 80 + 20, "age %u, expected 100",
+          (unsigned)frame_sync_expected_age_us(&fs));
+}
+
 int main(void)
 {
     test_recovers_rotation(0.0);
@@ -197,6 +302,10 @@ int main(void)
     test_twist_scrolls_one_notch_per_15_degrees();
     test_roll_points_and_does_not_scroll();
     test_slow_motion_is_not_lost();
+    test_pointer_first_has_no_start_delay();
+    test_pointer_first_twist_does_not_point();
+    test_frame_sync_schedule();
+    test_frame_sync_guard_adapts();
 
     if (failures) {
         printf("%d check(s) failed\n", failures);

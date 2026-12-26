@@ -6,7 +6,7 @@
 
 #include <stdint.h>
 
-/* Call every millisecond.  Returns the HID button bit mask (see config.h). */
+/* Call every millisecond (once per USB frame).  Returns the HID button bit mask (see config.h). */
 uint8_t buttons_update(void);
 
 #endif /* BUTTONS_H */

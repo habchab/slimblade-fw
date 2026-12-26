@@ -1,8 +1,16 @@
 /*
  * buttons.c - Debounce the four switches and map them to HID buttons.
  *
- * Debouncing: a switch's reported state only changes after its raw input
- * has held the new level for BUTTON_DEBOUNCE_MS consecutive milliseconds.
+ * Debouncing, chosen by BUTTON_DEBOUNCE_EAGER in config.h:
+ *
+ *   eager (1, default, no added latency): a change is reported at once,
+ *     then the switch is ignored for BUTTON_DEBOUNCE_MS while its contacts
+ *     bounce.
+ *   integrating (0): a change is reported only after the raw input has
+ *     held the new level for BUTTON_DEBOUNCE_MS in a row.  Immune to
+ *     single glitches, but every click and release arrives that much later.
+ *
+ * Called once per USB frame, i.e. every millisecond.
  */
 #include "buttons.h"
 
@@ -15,7 +23,8 @@ typedef struct {
     uint16_t pin;
     uint8_t action;         /* HID button bit this switch sends */
     bool pressed;           /* debounced state                  */
-    uint8_t counter;        /* ms the raw input has disagreed   */
+    uint8_t counter;        /* eager: lock-out ms left; integrating: ms
+                               the raw input has disagreed             */
 } button_t;
 
 static button_t buttons[] = {
@@ -36,12 +45,21 @@ uint8_t buttons_update(void)
         /* Switches pull the input to ground when pressed. */
         bool raw = HAL_GPIO_ReadPin(b->port, b->pin) == GPIO_PIN_RESET;
 
+#if BUTTON_DEBOUNCE_EAGER
+        if (b->counter > 0) {
+            b->counter--;                       /* still bouncing: ignore */
+        } else if (raw != b->pressed) {
+            b->pressed = raw;
+            b->counter = BUTTON_DEBOUNCE_MS;
+        }
+#else
         if (raw == b->pressed) {
             b->counter = 0;
         } else if (++b->counter >= BUTTON_DEBOUNCE_MS) {
             b->pressed = raw;
             b->counter = 0;
         }
+#endif
 
         if (b->pressed) {
             mask |= b->action;

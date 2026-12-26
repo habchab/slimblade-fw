@@ -194,6 +194,15 @@ typedef struct __attribute__((packed)) {
 
 static struct {
     volatile bool busy;         /* report in flight; cleared in the USB IRQ */
+
+    /* Timing, in DWT cycles (see hid_frame_timing / hid_take_collection). */
+    volatile uint32_t frame_count;      /* SOFs seen                        */
+    volatile uint32_t sof_cycles;       /* at the latest SOF                */
+    uint32_t armed_cycles;              /* when the last report was armed   */
+    volatile bool collected;            /* a report was collected, unread   */
+    volatile uint32_t collected_phase_cycles;   /* latest SOF -> collection */
+    volatile uint32_t collected_wait_cycles;    /* armed -> collection      */
+
     uint8_t protocol;
     uint8_t idle;
     uint8_t alt_setting;
@@ -400,7 +409,20 @@ static uint8_t hid_data_in(USBD_HandleTypeDef *pdev, uint8_t epnum)
 {
     (void)pdev;
     (void)epnum;
+    uint32_t now = DWT->CYCCNT;
+    hid.collected_phase_cycles = now - hid.sof_cycles;
+    hid.collected_wait_cycles = now - hid.armed_cycles;
+    hid.collected = true;
     hid.busy = false;
+    return USBD_OK;
+}
+
+/* Start of a 1 ms USB frame (only called while configured). */
+static uint8_t hid_sof(USBD_HandleTypeDef *pdev)
+{
+    (void)pdev;
+    hid.sof_cycles = DWT->CYCCNT;
+    hid.frame_count++;
     return USBD_OK;
 }
 
@@ -424,7 +446,7 @@ USBD_ClassTypeDef usb_hid_trackball_class = {
     .EP0_RxReady = hid_ep0_rx_ready,
     .DataIn = hid_data_in,
     .DataOut = NULL,
-    .SOF = NULL,
+    .SOF = hid_sof,
     .IsoINIncomplete = NULL,
     .IsoOUTIncomplete = NULL,
     .GetHSConfigDescriptor = hid_get_config_descriptor,
@@ -470,6 +492,7 @@ bool hid_flush(USBD_HandleTypeDef *pdev, uint8_t buttons)
     hid.last_buttons = buttons;
 
     hid.busy = true;            /* set before starting: DataIn may fire at once */
+    hid.armed_cycles = DWT->CYCCNT;
     USBD_LL_Transmit(pdev, HID_EP_IN, (uint8_t *)&hid.tx_report, sizeof(hid.tx_report));
     return true;
 }
@@ -477,4 +500,27 @@ bool hid_flush(USBD_HandleTypeDef *pdev, uint8_t buttons)
 bool hid_hires_wheel_enabled(void)
 {
     return hid.hires_wheel;
+}
+
+void hid_frame_timing(uint32_t *frame_count, uint32_t *sof_cycles)
+{
+    uint32_t frame;
+    do {                        /* re-read if a SOF arrived in between */
+        frame = hid.frame_count;
+        *sof_cycles = hid.sof_cycles;
+    } while (frame != hid.frame_count);
+    *frame_count = frame;
+}
+
+bool hid_take_collection(uint32_t *phase_cycles, uint32_t *wait_cycles)
+{
+    if (!hid.collected) {
+        return false;
+    }
+    __disable_irq();
+    *phase_cycles = hid.collected_phase_cycles;
+    *wait_cycles = hid.collected_wait_cycles;
+    hid.collected = false;
+    __enable_irq();
+    return true;
 }

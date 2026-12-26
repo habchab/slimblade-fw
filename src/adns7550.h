@@ -38,4 +38,12 @@ bool adns7550_motion_pending(const adns7550_t *sensor);
 /* Burst-read and clear the motion registers. */
 void adns7550_read_motion(adns7550_t *sensor, adns7550_motion_t *motion);
 
+/* Burst-read two sensors at the same time.  They must be on different SPI
+ * peripherals (otherwise this falls back to one after the other).  A
+ * sensor that failed to start or has no motion pending is not read and
+ * gets zero motion.  About 70 us for both at 656 kHz.  Returns true if at
+ * least one sensor was read. */
+bool adns7550_read_motion_pair(adns7550_t *a, adns7550_t *b,
+                               adns7550_motion_t *ma, adns7550_motion_t *mb);
+
 #endif /* ADNS7550_H */

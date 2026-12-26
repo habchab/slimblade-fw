@@ -64,13 +64,20 @@ geometry that makes the 4th equation consistent.
 ==============================================================================
 100 gestures of each kind with realistic human imperfection (see
 make_gesture).  Scroll is in wheel notches (15 deg twist = 1 notch),
-pointer in counts at 1000 cpi of ball-surface travel.
+pointer in counts at 1000 cpi of ball-surface travel.  'start' is
+the mean time from the start of a pointing gesture to the first
+pointer output (minimum-jerk moves start slowly, so even free mode
+needs a few ms to reach the first whole count).
+  lock     = hold everything until the decision (GATING_POINTER_FIRST 0)
+  lock+pf  = pointer-first, the default (GATING_POINTER_FIRST 1)
 
-  gating   kind    intended output (mean) unintended output (mean)  misclass.
-  free     point               584 counts              0.14 notches         2%
-  free     twist             3.24 notches                229 counts        93%
-  lock     point               621 counts              0.00 notches         0%
-  lock     twist             3.16 notches                  0 counts         0%
+  gating   kind    intended output (mean) unintended output (mean)  misclass.    start
+  free     point               594 counts              0.13 notches         2%  21.4 ms
+  free     twist             3.41 notches                234 counts        91%
+  lock     point               594 counts              0.00 notches         0%  46.9 ms
+  lock     twist             3.41 notches                  0 counts         0%
+  lock+pf  point               594 counts              0.00 notches         0%  21.5 ms
+  lock+pf  twist             3.41 notches                  0 counts         0%
 
 ==============================================================================
 5. Scroll smoothness: legacy notches vs high-resolution wheel
@@ -79,7 +86,30 @@ A steady 30 deg/s twist for 2 s (2 notches/s).  'Events' are USB
 reports carrying a non-zero wheel value.
 
   middle second of the twist:
-    high-res :  240 events, mean step 1.0/120 notch, max gap 5 ms
-    legacy   :    2 events, step 1 notch,          max gap 500 ms
+    high-res :  239 events, mean step 1.0/120 notch, max gap 5 ms
+    legacy   :    1 events, step 1 notch,          max gap 502 ms (whole twist)
   With the resolution multiplier the host gets a scroll update every few
   ms instead of a jump every few hundred ms - that is the 'smooth' part.
+
+==============================================================================
+6. Report latency: free-running 1 ms loop vs reads locked to the host's poll
+==============================================================================
+Age of the sensor data when the host collects the report (lower is
+better), for three hosts that poll early, mid-frame and late.  20 s of
+continuous motion; host poll jitter +/-10 us; our crystal 100 ppm off
+from the host's.  The sensor's own frame time comes on top of both.
+
+  scheme host poll   mean age      99 %       max  empty polls   missed    guard
+  tick     50 us       687 us   1155 us   1183 us         0.4%        -        -
+  sync     50 us       115 us    210 us    221 us         0.0%    0.01%    20 us
+  tick    500 us       637 us   1156 us   1181 us         0.4%        -        -
+  sync    500 us       107 us    185 us    195 us         0.0%    0.00%    20 us
+  tick    950 us       699 us   1156 us   1181 us         0.4%        -        -
+  sync    950 us       107 us    185 us    195 us         0.0%    0.00%    20 us
+  'empty polls' are frames where the host got nothing although the
+  ball was moving: the 1 ms tick and the USB frame drift past each
+  other, so now and then two reads land in one frame and none in the
+  next (visible as micro-stutter).  Locked reads never do that.
+  'missed' reports came too late for their poll and went out one frame
+  later; each miss widens the guard.  The first 2 s (guard settling
+  from 150 us) are excluded from the ages.

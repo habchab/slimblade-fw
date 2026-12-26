@@ -64,15 +64,33 @@
 #define BUTTON_S4_ACTION          HID_BUTTON_MIDDLE
 
 #define BUTTON_DEBOUNCE_MS        5
+#define BUTTON_DEBOUNCE_EAGER     1       /* 1: report at once, then ignore bounces
+                                             for DEBOUNCE_MS (no added latency);
+                                             0: wait until stable for DEBOUNCE_MS */
 
 /* ------------------------------------------------------------------------
  * Intent gating (point OR scroll, never both at once) - see motion.h
  * --------------------------------------------------------------------- */
 #define GATING_ENABLED            1       /* 0 = output pointer and scroll freely */
+#define GATING_POINTER_FIRST      1       /* 1 = no start-up delay for the pointer;
+                                             0 = hold everything until decided   */
 #define GATING_DECIDE_ANGLE_DEG   0.6f    /* rotation collected before deciding  */
 #define GATING_SCROLL_RATIO       1.0f    /* scroll if |twist| > ratio * |roll|  */
 #define GATING_RELEASE_MS         120     /* stillness that ends a gesture       */
 #define GATING_STILL_DEG_PER_MS   0.005f  /* slower than this counts as still    */
+
+/* ------------------------------------------------------------------------
+ * Report timing (see frame_sync.h and docs/latency.md)
+ *
+ * Each frame the sensors are read just before the host polls, leaving
+ * this much margin.  The margin adapts between MIN and MAX: it grows by
+ * STEP_UP whenever a report misses its poll and shrinks by 1 us after
+ * RELAX_FRAMES reports in a row make it.
+ * --------------------------------------------------------------------- */
+#define FRAME_SYNC_GUARD_MIN_US       20
+#define FRAME_SYNC_GUARD_MAX_US       300
+#define FRAME_SYNC_GUARD_STEP_UP_US   25
+#define FRAME_SYNC_RELAX_FRAMES       50
 
 /* ------------------------------------------------------------------------
  * Sensor driver

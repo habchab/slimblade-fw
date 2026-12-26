@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from geometry import (Estimator, Sensor, BALL_RADIUS_MM, SENSOR_CPI,  # noqa: E402
                       measurement_matrix, transpose, matmul, sym_eigenvalues,
                       counts_per_radian, nominal_sensors, norm, cross, scale)
+from frame_sync import FrameSync, FrameSyncConfig                    # noqa: E402
 from motion import (MotionConfig, MotionProcessor, GATING_FREE,      # noqa: E402
                     GATING_LOCK, WHEEL_HIRES_PER_DETENT)
 
@@ -145,6 +146,7 @@ def run_gesture(axis, angle, duration, true_sensors, estimator, processor=None,
     out_total = [0, 0, 0]
     residuals = []
     wheel_events = []
+    first_pointer_ms = None
 
     for ms in range(total_ms):
         for sub in range(SUBSTEPS_PER_MS):
@@ -168,6 +170,8 @@ def run_gesture(axis, angle, duration, true_sensors, estimator, processor=None,
             out_total = [out_total[0] + dx, out_total[1] + dy, out_total[2] + wheel]
             if wheel:
                 wheel_events.append((ms, wheel))
+            if (dx or dy) and first_pointer_ms is None:
+                first_pointer_ms = ms
         if log is not None:
             log.append((ms, true_total[:], est_total[:]))
 
@@ -177,6 +181,7 @@ def run_gesture(axis, angle, duration, true_sensors, estimator, processor=None,
         "out": out_total,
         "residuals": residuals,
         "wheel_events": wheel_events,
+        "first_pointer_ms": first_pointer_ms,
     }
 
 
@@ -327,17 +332,28 @@ def exp_crosstalk():
     header("4. Cross-talk: unwanted scroll while pointing, unwanted pointer while twisting")
     print("100 gestures of each kind with realistic human imperfection (see\n"
           "make_gesture).  Scroll is in wheel notches (15 deg twist = 1 notch),\n"
-          "pointer in counts at 1000 cpi of ball-surface travel.\n")
+          "pointer in counts at 1000 cpi of ball-surface travel.  'start' is\n"
+          "the mean time from the start of a pointing gesture to the first\n"
+          "pointer output (minimum-jerk moves start slowly, so even free mode\n"
+          "needs a few ms to reach the first whole count).\n"
+          "  lock     = hold everything until the decision (GATING_POINTER_FIRST 0)\n"
+          "  lock+pf  = pointer-first, the default (GATING_POINTER_FIRST 1)\n")
     est = Estimator(nominal_sensors(-45), BALL_RADIUS_MM, SENSOR_CPI)
-    print("  %-8s %-7s %22s %24s %10s"
-          % ("gating", "kind", "intended output (mean)", "unintended output (mean)", "misclass."))
-    for gating in (GATING_FREE, GATING_LOCK):
+    print("  %-8s %-7s %22s %24s %10s %8s"
+          % ("gating", "kind", "intended output (mean)", "unintended output (mean)",
+             "misclass.", "start"))
+    modes = [("free", dict(gating=GATING_FREE)),
+             ("lock", dict(gating=GATING_LOCK, pointer_first=False)),
+             ("lock+pf", dict(gating=GATING_LOCK, pointer_first=True))]
+    gestures = {kind: [make_gesture(kind) for _ in range(100)] for kind in ("point", "twist")}
+    for gating, options in modes:
         for kind in ("point", "twist"):
-            intended, unintended, wrong = 0.0, 0.0, 0
-            for _ in range(100):
-                axis, angle, dur = make_gesture(kind)
-                proc = MotionProcessor(MotionConfig(gating=gating))
+            intended, unintended, wrong, start = 0.0, 0.0, 0, 0.0
+            for axis, angle, dur in gestures[kind]:
+                proc = MotionProcessor(MotionConfig(**options))
                 r = run_gesture(axis, angle, dur, nominal_sensors(-45), est, processor=proc)
+                if kind == "point" and r["first_pointer_ms"] is not None:
+                    start += r["first_pointer_ms"]
                 ptr = math.hypot(r["out"][0], r["out"][1])
                 notches = abs(r["out"][2]) / WHEEL_HIRES_PER_DETENT
                 if kind == "point":
@@ -349,8 +365,8 @@ def exp_crosstalk():
                     unintended += ptr
                     wrong += ptr > 50
             if kind == "point":
-                print("  %-8s %-7s %15.0f counts %17.2f notches %9d%%"
-                      % (gating, kind, intended / 100, unintended / 100, wrong))
+                print("  %-8s %-7s %15.0f counts %17.2f notches %9d%% %5.1f ms"
+                      % (gating, kind, intended / 100, unintended / 100, wrong, start / 100))
             else:
                 print("  %-8s %-7s %14.2f notches %18.0f counts %9d%%"
                       % (gating, kind, intended / 100, unintended / 100, wrong))
@@ -367,22 +383,112 @@ def exp_smoothness():
     events = [(ms, w) for ms, w in r["wheel_events"] if 500 <= ms < 1500]
     hires_gaps = [b[0] - a[0] for a, b in zip(events, events[1:])]
     total = sum(w for _, w in events)
-    legacy, carry, legacy_events = 0, 0, []
+    carry, legacy_all = 0, []
     for ms, w in r["wheel_events"]:
         carry += w
         whole = int(carry / WHEEL_HIRES_PER_DETENT)
         if whole:
             carry -= whole * WHEEL_HIRES_PER_DETENT
-            if 500 <= ms < 1500:
-                legacy_events.append(ms)
-    legacy_gaps = [b - a for a, b in zip(legacy_events, legacy_events[1:])]
+            legacy_all.append(ms)
+    legacy_events = [ms for ms in legacy_all if 500 <= ms < 1500]
+    # Gaps over the whole twist: with only ~2 notches per second the middle
+    # second alone may hold a single notch.
+    legacy_gaps = [b - a for a, b in zip(legacy_all, legacy_all[1:])]
     print("  middle second of the twist:")
     print("    high-res : %4d events, mean step %.1f/120 notch, max gap %d ms"
           % (len(events), abs(total) / max(len(events), 1), max(hires_gaps or [0])))
-    print("    legacy   : %4d events, step 1 notch,          max gap %d ms"
+    print("    legacy   : %4d events, step 1 notch,          max gap %d ms (whole twist)"
           % (len(legacy_events), max(legacy_gaps or [0])))
     print("  With the resolution multiplier the host gets a scroll update every few\n"
           "  ms instead of a jump every few hundred ms - that is the 'smooth' part.")
+
+
+def simulate_report_timing(scheme, poll_phase_us, frames=20000, drift_ppm=100.0,
+                           jitter_us=10.0, rng=None):
+    """
+    Data age at the moment the host collects each report.
+
+    Host: SOF every 1000 us; polls our endpoint at poll_phase_us (+/- jitter)
+    into each frame.  The ball moves all the time, so every sensor read has
+    new data.  'age' = poll time - time of the newest sensor read in the
+    report.  Both schemes see the same host.
+
+      'tick' - the original loop: own 1 ms SysTick (crystal off by
+               drift_ppm from the host), sensors read one after the other
+               with HAL calls (~160 us), then the endpoint armed if free.
+      'sync' - frame_sync: read both sensors at once (~75-80 us), at the
+               moment frame_sync picks after each SOF.
+
+    Returns (mean age, 99th percentile, max, fraction of polls with no
+    report, FrameSync or None).
+    """
+    rng = rng or random.Random(1)
+    FIFO_US = 3          # arm -> data in the TX FIFO (USB interrupt)
+    DATAIN_US = 12       # poll -> DataIn interrupt (packet + handshake)
+    polls = [1000 * j + poll_phase_us + rng.uniform(-jitter_us, jitter_us)
+             for j in range(frames + 10)]   # the tick loop may run ahead
+    ages = []
+    state = {"busy": False, "read": 0.0, "armed": 0.0, "i": 0, "empty": 0}
+    fs = FrameSync(FrameSyncConfig()) if scheme == "sync" else None
+
+    def polls_until(t):
+        while polls[state["i"]] < t:
+            p = polls[state["i"]]
+            state["i"] += 1
+            if state["busy"] and state["armed"] + FIFO_US < p:
+                ages.append(p - state["read"])
+                state["busy"] = False
+                if fs:
+                    seen = p + DATAIN_US
+                    fs.report_collected(seen - 1000 * math.floor(seen / 1000),
+                                        seen - state["armed"])
+            else:
+                state["empty"] += 1
+
+    tick_period = 1000.0 * (1 + drift_ppm * 1e-6)
+    tick = rng.uniform(0, 1000)
+    for k in range(frames):
+        if scheme == "tick":
+            read = tick
+            tick += tick_period
+            work = 160 + rng.uniform(0, 5)
+        else:
+            polls_until(1000 * k)
+            read = 1000 * k + fs.start_us()
+            work = 75 + rng.uniform(0, 5)
+        polls_until(read + work)
+        if fs:
+            fs.work_done(work)
+        if not state["busy"]:
+            state.update(busy=True, read=read, armed=read + work)
+    ages = ages[len(ages) // 10:]                  # skip the settling time
+    ages.sort()
+    return (sum(ages) / len(ages), ages[int(0.99 * len(ages))], ages[-1],
+            state["empty"] / frames, fs)
+
+
+def exp_report_timing():
+    header("6. Report latency: free-running 1 ms loop vs reads locked to the host's poll")
+    print("Age of the sensor data when the host collects the report (lower is\n"
+          "better), for three hosts that poll early, mid-frame and late.  20 s of\n"
+          "continuous motion; host poll jitter +/-10 us; our crystal 100 ppm off\n"
+          "from the host's.  The sensor's own frame time comes on top of both.\n")
+    print("  %-6s %-10s %9s %9s %9s %12s %8s %8s"
+          % ("scheme", "host poll", "mean age", "99 %", "max", "empty polls", "missed", "guard"))
+    for phase in (50, 500, 950):
+        for scheme in ("tick", "sync"):
+            mean, p99, worst, empty, fs = simulate_report_timing(scheme, phase)
+            guard = "%d us" % fs.guard_us if fs else "-"
+            missed = "%.2f%%" % (100 * fs.misses / max(1, fs.hits + fs.misses)) if fs else "-"
+            print("  %-6s %4d us    %6.0f us %6.0f us %6.0f us %11.1f%% %8s %8s"
+                  % (scheme, phase, mean, p99, worst, 100 * empty, missed, guard))
+    print("  'empty polls' are frames where the host got nothing although the\n"
+          "  ball was moving: the 1 ms tick and the USB frame drift past each\n"
+          "  other, so now and then two reads land in one frame and none in the\n"
+          "  next (visible as micro-stutter).  Locked reads never do that.\n"
+          "  'missed' reports came too late for their poll and went out one frame\n"
+          "  later; each miss widens the guard.  The first 2 s (guard settling\n"
+          "  from 150 us) are excluded from the ages.")
 
 
 def main():
@@ -395,6 +501,7 @@ def main():
     exp_calibration()
     exp_crosstalk()
     exp_smoothness()
+    exp_report_timing()
 
 
 if __name__ == "__main__":
