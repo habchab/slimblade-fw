@@ -44,6 +44,8 @@
  *   [4..5] Y       int16, + = down
  *   [6..7] wheel   int16, + = scroll up
  *   [8..9] AC pan  int16, + = scroll right
+ *   [10]   status  (RAW_SENSOR_REPORT builds only; vendor-defined, so the
+ *                   host's mouse driver ignores it.  See RAW_STATUS_*.)
  *
  * Feature report 2 (2 bytes):
  *   [0] report id = 2
@@ -132,6 +134,17 @@ static const uint8_t report_descriptor[] = {
     0x81, 0x06,             /*       Input (Data, Variable, Relative)*/
     0xC0,                   /*     End Collection                    */
 
+#if RAW_SENSOR_REPORT
+    /* Sensor status byte, still in report 1 */
+    0x06, 0x00, 0xFF,       /*     Usage Page (Vendor 0xFF00)        */
+    0x09, 0x01,             /*     Usage (1)                         */
+    0x15, 0x00,             /*     Logical Minimum (0)               */
+    0x26, 0xFF, 0x00,       /*     Logical Maximum (255)             */
+    0x75, 0x08,             /*     Report Size (8)                   */
+    0x95, 0x01,             /*     Report Count (1)                  */
+    0x81, 0x02,             /*     Input (Data, Variable, Absolute)  */
+#endif
+
     0xC0,                   /*   End Collection (Physical)           */
     0xC0,                   /* End Collection (Application)          */
 };
@@ -190,6 +203,9 @@ typedef struct __attribute__((packed)) {
     int16_t y;
     int16_t wheel;
     int16_t pan;
+#if RAW_SENSOR_REPORT
+    uint8_t status;
+#endif
 } mouse_report_t;
 
 static struct {
@@ -215,6 +231,7 @@ static struct {
     /* Motion waiting to be sent. */
     int32_t pending_x, pending_y, pending_wheel, pending_pan;
     int32_t wheel_hires_carry, pan_hires_carry;   /* for notch-only hosts */
+    uint8_t raw_status;                           /* raw mode only        */
 
     __ALIGN_BEGIN mouse_report_t tx_report __ALIGN_END;
 } hid;
@@ -465,8 +482,9 @@ void hid_queue_motion(int32_t dx, int32_t dy, int32_t wheel_hires, int32_t pan_h
     hid.pending_pan += to_host_units(pan_hires, hid.hires_pan, &hid.pan_hires_carry);
 }
 
-void hid_queue_raw(int32_t x, int32_t y, int32_t wheel, int32_t pan)
+void hid_queue_raw(int32_t x, int32_t y, int32_t wheel, int32_t pan, uint8_t status)
 {
+    hid.raw_status = status;
     hid.pending_x += x;
     hid.pending_y += y;
     hid.pending_wheel += wheel;
@@ -478,10 +496,12 @@ bool hid_flush(USBD_HandleTypeDef *pdev, uint8_t buttons)
     if (pdev->dev_state != USBD_STATE_CONFIGURED || hid.busy) {
         return false;
     }
+#if !RAW_SENSOR_REPORT     /* raw mode reports every frame, to show the status */
     bool moved = hid.pending_x || hid.pending_y || hid.pending_wheel || hid.pending_pan;
     if (!moved && buttons == hid.last_buttons) {
         return false;
     }
+#endif
 
     hid.tx_report.report_id = REPORT_ID_MOUSE;
     hid.tx_report.buttons = buttons;
@@ -489,6 +509,9 @@ bool hid_flush(USBD_HandleTypeDef *pdev, uint8_t buttons)
     hid.tx_report.y = take_int16(&hid.pending_y);
     hid.tx_report.wheel = take_int16(&hid.pending_wheel);
     hid.tx_report.pan = take_int16(&hid.pending_pan);
+#if RAW_SENSOR_REPORT
+    hid.tx_report.status = hid.raw_status;
+#endif
     hid.last_buttons = buttons;
 
     hid.busy = true;            /* set before starting: DataIn may fire at once */

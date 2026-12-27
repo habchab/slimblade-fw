@@ -84,15 +84,34 @@ static frame_sync_t frame_sync;
 
 /* Read both sensors at once into counts[0..3] = {A_x, A_y, B_x, B_y}.
  * A sensor with nothing new, or reporting lost/invalid data, gives zeros.
- * Returns true if the SPI read was done (false: nothing was pending). */
-static bool read_sensors(int16_t counts[4])
+ * Returns true if the SPI read was done (false: nothing was pending).
+ *
+ * In raw mode both sensors are read every time, whatever their MOTION pins
+ * say, and *status gets the RAW_STATUS_* bits (A low nibble, B high), so a
+ * wrong MOTION pin can be told apart from a sensor that sees nothing. */
+static bool read_sensors(int16_t counts[4], uint8_t *status)
 {
+    adns7550_t *const sensors[2] = {&sensor_a, &sensor_b};
+    bool pin_low[2] = {false, false};
+#if RAW_SENSOR_REPORT
+    for (int i = 0; i < 2; i++) {
+        pin_low[i] = adns7550_motion_pending(sensors[i]);
+    }
+#endif
     adns7550_motion_t m[2];
-    bool did_read = adns7550_read_motion_pair(&sensor_a, &sensor_b, &m[0], &m[1]);
+    bool did_read = adns7550_read_motion_pair(&sensor_a, &sensor_b, &m[0], &m[1],
+                                              RAW_SENSOR_REPORT);
+    *status = 0;
     for (int i = 0; i < 2; i++) {
         bool valid = !m[i].overflow && !m[i].laser_fault;
         counts[2 * i] = valid ? m[i].dx : 0;
         counts[2 * i + 1] = valid ? m[i].dy : 0;
+
+        uint8_t s = (sensors[i]->ok ? RAW_STATUS_INIT_OK : 0) |
+                    (pin_low[i] ? RAW_STATUS_MOTION_PIN : 0) |
+                    (m[i].moved ? RAW_STATUS_MOT : 0) |
+                    (valid ? 0 : RAW_STATUS_FAULT);
+        *status |= (uint8_t)(s << (4 * i));
     }
     return did_read;
 }
@@ -186,7 +205,8 @@ int main(void)
 
         /* Both sensors are read at the same moment (separate SPI buses). */
         int16_t counts[4];
-        bool did_read = read_sensors(counts);
+        uint8_t sensor_status;
+        bool did_read = read_sensors(counts, &sensor_status);
 
         uint8_t buttons = buttons_update();
 
@@ -194,8 +214,9 @@ int main(void)
         (void)dt_ms;
         (void)estimator;
         (void)motion;
-        hid_queue_raw(counts[0], counts[1], counts[2], counts[3]);
+        hid_queue_raw(counts[0], counts[1], counts[2], counts[3], sensor_status);
 #else
+        (void)sensor_status;
         float theta[3];
         rotation_estimate(&estimator, counts, theta, NULL);
 

@@ -153,12 +153,13 @@ static void decode_burst(const uint8_t b[4], adns7550_motion_t *m)
     bool has_motion = (motion & MOTION_BIT_MOT) != 0;
     m->dx = has_motion ? sign_extend_12bit(x_raw) : 0;
     m->dy = has_motion ? sign_extend_12bit(y_raw) : 0;
+    m->moved = has_motion;
     m->overflow = (motion & MOTION_BIT_OVF) != 0;
     m->laser_fault = (motion & MOTION_BIT_FAULT) != 0 ||
                      (motion & MOTION_BIT_LP_VALID) == 0;
 }
 
-static const adns7550_motion_t no_motion = {0, 0, false, false};
+static const adns7550_motion_t no_motion = {0};
 
 /*
  * Motion burst on up to two sensors at once.
@@ -232,10 +233,10 @@ void adns7550_read_motion(adns7550_t *s, adns7550_motion_t *m)
 }
 
 bool adns7550_read_motion_pair(adns7550_t *a, adns7550_t *b,
-                               adns7550_motion_t *ma, adns7550_motion_t *mb)
+                               adns7550_motion_t *ma, adns7550_motion_t *mb, bool poll)
 {
-    bool read_a = a->ok && adns7550_motion_pending(a);
-    bool read_b = b->ok && adns7550_motion_pending(b);
+    bool read_a = a->ok && (poll || adns7550_motion_pending(a));
+    bool read_b = b->ok && (poll || adns7550_motion_pending(b));
     *ma = no_motion;
     *mb = no_motion;
 

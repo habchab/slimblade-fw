@@ -34,10 +34,18 @@ extern USBD_ClassTypeDef usb_hid_trackball_class;
 void hid_queue_motion(int32_t dx, int32_t dy, int32_t wheel_hires, int32_t pan_hires);
 
 /* Add values that go into the report fields unchanged (raw calibration
- * mode: no notch conversion). */
-void hid_queue_raw(int32_t x, int32_t y, int32_t wheel, int32_t pan);
+ * mode: no notch conversion).  `status` replaces the raw report's status
+ * byte (RAW_STATUS_* bits, sensor A in the low nibble, B in the high). */
+void hid_queue_raw(int32_t x, int32_t y, int32_t wheel, int32_t pan, uint8_t status);
 
-/* Send a report if there is something new and the endpoint is free.
+/* Raw-mode status bits, per sensor nibble. */
+#define RAW_STATUS_INIT_OK      0x1     /* sensor answered at start-up      */
+#define RAW_STATUS_MOTION_PIN   0x2     /* MOTION pin was low before the read */
+#define RAW_STATUS_MOT          0x4     /* Motion register MOT bit was set  */
+#define RAW_STATUS_FAULT        0x8     /* laser fault, LP_VALID clear, or overflow */
+
+/* Send a report if there is something new and the endpoint is free
+ * (raw mode: every time the endpoint is free).
  * Returns true if a report was handed to the USB hardware. */
 bool hid_flush(USBD_HandleTypeDef *pdev, uint8_t buttons);
 

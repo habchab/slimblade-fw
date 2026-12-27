@@ -19,19 +19,20 @@
 #define BALL_RADIUS_MM            27.5f   /* 55 mm ball. PLACEHOLDER: measure */
 #define SENSOR_CPI                2000.0f /* must match ADNS7550_RESOLUTION   */
 
-/* Sensor A: the one on the far side of the ball (north). */
-#define SENSOR_A_AZIMUTH_DEG      90.0f
-#define SENSOR_A_ELEVATION_DEG   -45.0f   /* PLACEHOLDER */
-#define SENSOR_A_ROLL_DEG          0.0f   /* PLACEHOLDER */
-#define SENSOR_A_MIRROR            0      /* PLACEHOLDER */
-#define SENSOR_A_SCALE             1.0f   /* PLACEHOLDER */
+/* Fitted with sim/calibrate.py on 2026-12-27 (guided twist/away/right).
+ * Sensor A (SPI A) turned out to be on the user's left (west) and B on the
+ * far side (north): the other way round from the original assumption. */
+#define SENSOR_A_AZIMUTH_DEG     179.3f
+#define SENSOR_A_ELEVATION_DEG   -13.08f
+#define SENSOR_A_ROLL_DEG         86.6f
+#define SENSOR_A_MIRROR            0
+#define SENSOR_A_SCALE             1.000f
 
-/* Sensor B: the one on the user's left (west). */
-#define SENSOR_B_AZIMUTH_DEG     180.0f
-#define SENSOR_B_ELEVATION_DEG   -45.0f   /* PLACEHOLDER */
-#define SENSOR_B_ROLL_DEG          0.0f   /* PLACEHOLDER */
-#define SENSOR_B_MIRROR            0      /* PLACEHOLDER */
-#define SENSOR_B_SCALE             1.0f   /* PLACEHOLDER */
+#define SENSOR_B_AZIMUTH_DEG      89.3f
+#define SENSOR_B_ELEVATION_DEG   -13.08f
+#define SENSOR_B_ROLL_DEG         88.4f
+#define SENSOR_B_MIRROR            0
+#define SENSOR_B_SCALE             1.055f
 
 /* ------------------------------------------------------------------------
  * Output feel
@@ -42,11 +43,11 @@
 
 /* Degrees of twist for one scroll-wheel notch.  With high-resolution
  * scrolling the host still receives 120 small steps per notch. */
-#define SCROLL_DEG_PER_NOTCH      15.0f
+#define SCROLL_DEG_PER_NOTCH      5.0f
 
 #define POINTER_INVERT_X          0
 #define POINTER_INVERT_Y          0
-#define SCROLL_INVERT             0       /* 0: clockwise twist scrolls down */
+#define SCROLL_INVERT             1       /* 0: clockwise twist scrolls down */
 
 /* ------------------------------------------------------------------------
  * Buttons: which HID button each switch (board silkscreen S1..S4) sends.
@@ -75,8 +76,8 @@
 #define GATING_POINTER_FIRST      1       /* 1 = no start-up delay for the pointer;
                                              0 = hold everything until decided   */
 #define GATING_DECIDE_ANGLE_DEG   0.6f    /* rotation collected before deciding  */
-#define GATING_SCROLL_RATIO       1.0f    /* scroll if |twist| > ratio * |roll|  */
-#define GATING_RELEASE_MS         120     /* stillness that ends a gesture       */
+#define GATING_SCROLL_RATIO       0.7f    /* scroll if |twist| > ratio * |roll|  */
+#define GATING_RELEASE_MS         10      /* stillness that ends a gesture       */
 #define GATING_STILL_DEG_PER_MS   0.005f  /* slower than this counts as still    */
 
 /* ------------------------------------------------------------------------
@@ -103,14 +104,19 @@
  * calibrated so the beam stays under 506 uW (IEC 60825-1 Class 1).  The
  * original firmware probably keeps per-unit values in the IS24C08 EEPROM
  * on the sensor I2C lines - read those out and use them here.
- * Until then use the LOWEST current setting.  Do not raise these values
- * without measuring the optical power.
+ *
+ * Until then: range 01, mid current (~3.5 mA).  Range 00 (~0.9-3 mA) is
+ * below the VCSEL threshold (3.0 mA die C, 4.2 mA die A) and does not lase
+ * at all: on hardware it gave no motion.  By the datasheet's slope
+ * efficiency (0.35-0.4 W/A above threshold) ~3.5 mA is <= ~0.2 mW, so
+ * under the limit; range 01 at 0xff (~5 mA, the 2020 study) can reach
+ * ~0.7 mW.  Do not go higher without measuring the optical power.
  *   LASER_CTRL0 (0x1a) bits 7:6 = range, LASER_CTRL1 (0x1f) = complement
  *   LSRPWR_CFG0 (0x1c) = current,        LSRPWR_CFG1 (0x1d) = complement */
-#define ADNS7550_LASER_CTRL0      0x00    /* range 00: ~0.9-3 mA (lowest) */
-#define ADNS7550_LASER_CTRL1      0xc0    /* complement of range bits      */
-#define ADNS7550_LSRPWR_CFG0      0x00    /* minimum current in range      */
-#define ADNS7550_LSRPWR_CFG1      0xff    /* complement                    */
+#define ADNS7550_LASER_CTRL0      0x40    /* range 01: ~2-5 mA              */
+#define ADNS7550_LASER_CTRL1      0x80    /* complement of range bits       */
+#define ADNS7550_LSRPWR_CFG0      0x80    /* mid current in range (~3.5 mA) */
+#define ADNS7550_LSRPWR_CFG1      0x7f    /* complement                     */
 
 /* ------------------------------------------------------------------------
  * Debug / calibration

@@ -71,8 +71,15 @@ must be restored after every reset. The 2020 study wrote range `01` and
 current `0xFF`. **That is the maximum current in that range and was never
 calibrated.**
 
-This firmware defaults to the **lowest** current setting (`config.h`):
-range `00`, current `0x00`. If tracking is poor at that setting:
+This firmware uses range `01`, current `0x80` (`config.h`): the middle
+of the 2–5 mA range, about 3.5 mA. The lowest setting (range `00`,
+~0.9–3 mA) is below the VCSEL threshold current (3.0 mA for die C,
+4.2 mA for die A), so the laser does not emit at all: on the hardware,
+`calibrate.py status` showed no motion from either sensor. By the
+datasheet's slope efficiency (0.35–0.4 W/A above threshold), 3.5 mA gives
+at most ~0.2 mW, under the 506 µW limit. Range `01` at `0xFF` (~5 mA, the
+2020 study) can reach ~0.7 mW. A die-A VCSEL may still not lase at
+3.5 mA. If tracking is poor:
 
 1. use the values Kensington stored, if they can be read from the EEPROM;
    or

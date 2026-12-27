@@ -24,6 +24,7 @@ typedef struct {
 typedef struct {
     int16_t dx;             /* counts since the previous read, +/-2047      */
     int16_t dy;
+    bool moved;             /* MOT bit: the sensor saw motion since last read */
     bool overflow;          /* the 12-bit accumulators overflowed: data lost */
     bool laser_fault;       /* VCSEL shorted or laser power settings invalid */
 } adns7550_motion_t;
@@ -40,10 +41,11 @@ void adns7550_read_motion(adns7550_t *sensor, adns7550_motion_t *motion);
 
 /* Burst-read two sensors at the same time.  They must be on different SPI
  * peripherals (otherwise this falls back to one after the other).  A
- * sensor that failed to start or has no motion pending is not read and
- * gets zero motion.  About 70 us for both at 656 kHz.  Returns true if at
- * least one sensor was read. */
+ * sensor that failed to start is not read and gets zero motion; so is one
+ * with no motion pending, unless `poll` is true (then the MOTION pin is
+ * ignored, for diagnostics).  About 70 us for both at 656 kHz.  Returns
+ * true if at least one sensor was read. */
 bool adns7550_read_motion_pair(adns7550_t *a, adns7550_t *b,
-                               adns7550_motion_t *ma, adns7550_motion_t *mb);
+                               adns7550_motion_t *ma, adns7550_motion_t *mb, bool poll);
 
 #endif /* ADNS7550_H */
