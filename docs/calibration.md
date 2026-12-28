@@ -83,6 +83,11 @@ the redundant fourth sensor channel tells you when they are wrong. See
      both `SENSOR_*_AZIMUTH_DEG`. The fit prints how far off each
      recording was before and after: a few degrees is hand wobble. If
      the two disagree by a lot, the fit says so.
+   * **snap**: the strokes are done by hand, so the turn is then rounded
+     to put the sensors exactly on the x/y axes (if within 10°). A roll
+     that only one sensor sees (about an axis through the other) then
+     moves the pointer exactly horizontally or vertically, instead of a
+     degree or so off. `--no-snap` keeps the measured turn.
 
    What it cannot find: the common scale of both sensors (`POINTER_CPI`
    takes care of it), and the angle between the sensors around the ball,

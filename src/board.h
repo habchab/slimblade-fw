@@ -24,16 +24,16 @@
 /* ---- Sensor A (far side) on SPI1 ------------------------------------- */
 #define SENSOR_A_SPI            SPI1
 #define SENSOR_A_SPI_AF         GPIO_AF5_SPI1
+#define SENSOR_A_MOTION_PORT    GPIOA
+#define SENSOR_A_MOTION_PIN     GPIO_PIN_3
+#define SENSOR_A_NCS_PORT       GPIOA
+#define SENSOR_A_NCS_PIN        GPIO_PIN_4
 #define SENSOR_A_SCK_PORT       GPIOA
 #define SENSOR_A_SCK_PIN        GPIO_PIN_5
 #define SENSOR_A_MISO_PORT      GPIOA
 #define SENSOR_A_MISO_PIN       GPIO_PIN_6
 #define SENSOR_A_MOSI_PORT      GPIOA
 #define SENSOR_A_MOSI_PIN       GPIO_PIN_7
-#define SENSOR_A_NCS_PORT       GPIOA
-#define SENSOR_A_NCS_PIN        GPIO_PIN_4
-#define SENSOR_A_MOTION_PORT    GPIOA
-#define SENSOR_A_MOTION_PIN     GPIO_PIN_3
 /* SPI1 runs from APB2 (84 MHz): /128 = 656 kHz (sensor maximum 1 MHz). */
 #define SENSOR_A_SPI_PRESCALER  SPI_BAUDRATEPRESCALER_128
 
@@ -42,14 +42,14 @@
 #define SENSOR_B_SPI_AF         GPIO_AF5_SPI2
 #define SENSOR_B_SCK_PORT       GPIOB
 #define SENSOR_B_SCK_PIN        GPIO_PIN_10
-#define SENSOR_B_MISO_PORT      GPIOB
-#define SENSOR_B_MISO_PIN       GPIO_PIN_14
-#define SENSOR_B_MOSI_PORT      GPIOB
-#define SENSOR_B_MOSI_PIN       GPIO_PIN_15
 #define SENSOR_B_NCS_PORT       GPIOB
 #define SENSOR_B_NCS_PIN        GPIO_PIN_12
 #define SENSOR_B_MOTION_PORT    GPIOB
 #define SENSOR_B_MOTION_PIN     GPIO_PIN_13
+#define SENSOR_B_MISO_PORT      GPIOB
+#define SENSOR_B_MISO_PIN       GPIO_PIN_14
+#define SENSOR_B_MOSI_PORT      GPIOB
+#define SENSOR_B_MOSI_PIN       GPIO_PIN_15
 /* SPI2 runs from APB1 (42 MHz): /64 = 656 kHz. */
 #define SENSOR_B_SPI_PRESCALER  SPI_BAUDRATEPRESCALER_64
 
@@ -61,14 +61,22 @@
 #define BUTTON_S2_PORT          GPIOB
 #define BUTTON_S2_PIN           GPIO_PIN_1
 #define BUTTON_S3_PORT          GPIOB
-#define BUTTON_S3_PIN           GPIO_PIN_6
+#define BUTTON_S3_PIN           GPIO_PIN_2
 #define BUTTON_S4_PORT          GPIOB
-#define BUTTON_S4_PIN           GPIO_PIN_7
+#define BUTTON_S4_PIN           GPIO_PIN_3
 
 /* ---- Status LED (PLACEHOLDER: Black Pill on-board LED, active low) --- */
 #define LED_PORT                GPIOC
 #define LED_PIN                 GPIO_PIN_13
 #define LED_ACTIVE_LOW          1
+
+/* ---- Buzzer - must be TIM1_CH1: PA8 AF1 (or PE9, not on this package).
+ * The SlimBlade's is a TDK piezo switched by a transistor with a pull-up:
+ * connect PA8 where U1 drove the transistor (PLACEHOLDER until probed).
+ * Pin high = transistor on; it rests low between clicks. --------------- */
+#define BUZZER_PORT             GPIOA
+#define BUZZER_PIN              GPIO_PIN_8
+#define BUZZER_AF               GPIO_AF1_TIM1
 
 /* ---- Services --------------------------------------------------------- */
 

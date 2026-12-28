@@ -9,7 +9,8 @@
  *           --motion.c-->   pointer dx/dy + high-resolution wheel
  *           --usb-->        HID report to the host (1000 reports/s)
  *
- * Status LED:  on   = connected, host enabled smooth (high-res) scrolling
+ * Status LED (raw builds only, STATUS_LED_ENABLED; otherwise dark):
+ *              on   = connected, host enabled smooth (high-res) scrolling
  *              off  = connected with notch scrolling, or not connected
  *              slow blink = a sensor did not respond at start-up
  */
@@ -19,9 +20,11 @@
 #include "adns7550.h"
 #include "board.h"
 #include "buttons.h"
+#include "buzzer.h"
 #include "config.h"
 #include "frame_sync.h"
 #include "motion.h"
+#include "notch_click.h"
 #include "rotation.h"
 #include "usb/usb_hid_trackball.h"
 #include "usb/usbd_desc.h"
@@ -167,6 +170,7 @@ static uint32_t wait_for_read_time(void)
     }
 }
 
+#if STATUS_LED_ENABLED
 static void update_led(bool sensors_ok, uint32_t now_ms)
 {
     if (!sensors_ok) {
@@ -175,6 +179,7 @@ static void update_led(bool sensors_ok, uint32_t now_ms)
         board_led(usb_device.dev_state == USBD_STATE_CONFIGURED && hid_hires_wheel_enabled());
     }
 }
+#endif
 
 int main(void)
 {
@@ -192,6 +197,12 @@ int main(void)
 
     motion_processor_t motion;
     motion_init(&motion, &motion_config);
+
+    notch_click_t notch;
+    notch_click_init(&notch);
+#if BUZZER_ENABLED && !RAW_SENSOR_REPORT
+    buzzer_init();
+#endif
 
     frame_sync_init(&frame_sync, &frame_sync_config);
 
@@ -214,6 +225,7 @@ int main(void)
         (void)dt_ms;
         (void)estimator;
         (void)motion;
+        (void)notch;
         hid_queue_raw(counts[0], counts[1], counts[2], counts[3], sensor_status);
 #else
         (void)sensor_status;
@@ -223,6 +235,15 @@ int main(void)
         motion_output_t out;
         motion_update(&motion, theta, dt_ms, &out);
         hid_queue_motion(out.dx, out.dy, out.wheel_hires, 0);
+
+#if BUZZER_ENABLED
+        /* After the report is queued: the click is not on the latency path. */
+        if (notch_click_update(&notch, out.wheel_hires) > 0) {
+            buzzer_click();
+        }
+#else
+        (void)notch;
+#endif
 #endif
 
         hid_flush(&usb_device, buttons);
@@ -232,6 +253,10 @@ int main(void)
         if (did_read) {
             frame_sync_work_done(&frame_sync, (board_cycles() - work_start) / BOARD_CYCLES_PER_US);
         }
+#if STATUS_LED_ENABLED
         update_led(sensors_ok, HAL_GetTick());
+#else
+        (void)sensors_ok;
+#endif
     }
 }

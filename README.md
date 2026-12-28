@@ -55,6 +55,8 @@ only, which limits it to ~125 reports/s. See
       rotation.c             3-D rotation estimator (portable C)
       motion.c               pointer/scroll conversion + gating (portable C)
       buttons.c              debounced switches
+      notch_click.c          scroll notches for the buzzer click (portable C)
+      buzzer.c               TIM1 burst on the buzzer, one per notch
       usb/                   HID class (hi-res wheel), descriptors, HAL glue
       startup_stm32f401.c    vector table + reset handler, in C
     sim/
@@ -63,7 +65,7 @@ only, which limits it to ~125 reports/s. See
       frame_sync.py          reference implementation of frame_sync.c
       simulate.py            experiments (stdlib only)
       calibrate.py           record raw counts over hidraw, fit geometry
-    tests/test_math.c        host unit tests for rotation.c / motion.c / frame_sync.c
+    tests/test_math.c        host unit tests for rotation.c / motion.c / frame_sync.c / notch_click.c
 
 ## Building (once the environment is set up)
 

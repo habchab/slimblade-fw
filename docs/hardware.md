@@ -58,7 +58,29 @@ read both sensors with it.
 ### Before removing U1
 
 * Probe how the switches and buzzer are wired to U1, so the STM32 can take
-  them over. The pin numbers in `src/board.h` are placeholders.
+  them over. The pin numbers in `src/board.h` are placeholders. For the
+  buzzer, note whether U1 drives it directly or through a transistor, and
+  whether it is a piezo or a magnetic one (a magnetic buzzer draws tens
+  of mA: too much for an STM32 pin without a transistor).
+
+### Buzzer
+
+The SlimBlade's buzzer is a TDK piezo, switched by a transistor with a
+pull-up. With the usual low-side NPN and the pull-up on the collector
+(it recharges the piezo when the transistor turns off), the pin drives
+the transistor's base, high = on, and `BUZZER_ACTIVE_LOW` stays 0. If the
+pull-up is on the base instead, or the transistor is a PNP, "off" means
+the pin high: set `BUZZER_ACTIVE_LOW 1`, or the pull-up passes current
+the whole time.
+
+The firmware clicks the buzzer once per scroll notch (`src/notch_click.c`,
+`src/buzzer.c`), like a detented wheel. A click is a burst of
+`BUZZER_CLICK_CYCLES` periods at `BUZZER_FREQ_HZ`, made by TIM1 on its
+own, so the pin must be **TIM1_CH1 (PA8)**. Set `BUZZER_FREQ_HZ` near the
+buzzer's resonance (often printed on it, typically 2–4 kHz) for the
+loudest tick, and `BUZZER_CLICK_CYCLES` for its length. If the pin's
+idle level must be high, set `BUZZER_ACTIVE_LOW`. `BUZZER_ENABLED 0`
+turns it off.
 * **Read out the EEPROM(s)** on the SCL/SDA lines while the original
   firmware is still intact. They most likely contain the per-unit laser
   power calibration; see below.

@@ -31,7 +31,7 @@ Step 2: record, each into its own file (Ctrl-C to stop each one; needs
 
 Step 3: fit
             python3 sim/calibrate.py fit free.csv --twist twist.csv \\
-                                     [--away away.csv] [--right right.csv]
+                                     [--away away.csv] [--right right.csv] [--no-snap]
         and copy the printed values into src/config.h.
 
 How the fit works.  For any rigid rotation the four counts satisfy one
@@ -48,6 +48,9 @@ their rotation axis and sign are known:
     whole picture about the vertical axis, and two mirror-image layouts
     (B 90 deg either side of A) still tie.  Both rolls together pick the
     layout and give the turn, applied as an offset to both azimuths.
+    The turn is then rounded so the sensors sit exactly on the x/y axes:
+    the strokes are done by hand and never quite straight (--no-snap
+    keeps the measured turn).
 Without --twist the old free-motion-only fit is used (rolls in 90 degree
 steps, signs ambiguous).
 
@@ -165,6 +168,14 @@ AXIS_AWAY = (-1.0, 0.0, 0.0)        # top of the ball rolls away (+y)
 AXIS_RIGHT = (0.0, 1.0, 0.0)        # top of the ball rolls right (+x)
 
 MIRRORS = [(False, False), (False, True), (True, False), (True, True)]
+
+# The away/right strokes are done by hand and are never quite straight, so
+# the turn they give is rounded to put the sensors on the x/y axes exactly
+# (A and B are 90 degrees apart, so both land on a multiple of 90).  Then
+# a roll that moves only one sensor (about an axis through the other one)
+# moves the pointer exactly horizontally or vertically.  Only done when
+# the measured turn is this close to such a position.
+SNAP_MAX_DEG = 10.0
 
 # Elevation is searched below the equator only.  A sensor reflected through
 # the ball's centre (position -n, both image axes reversed) sees exactly the
@@ -400,7 +411,23 @@ def fit_free_only(samples):
     return g.with_(elev=e, scale_b=s)
 
 
-def fit(free_path, twist_path=None, away_path=None, right_path=None):
+def snap_offset(g, quiet=False):
+    """Round az_offset so sensor A sits exactly on a multiple of 90 deg."""
+    az_a = AZ_A + g.az_offset
+    target = 90.0 * round(az_a / 90.0)
+    change = wrap_deg(target - az_a)
+    if abs(change) > SNAP_MAX_DEG:
+        if not quiet:
+            print("Not snapping: the sensors are %.1f deg from the x/y axes, more than"
+                  " hand error (%.0f deg).  Check the layout." % (abs(change), SNAP_MAX_DEG))
+        return g
+    if not quiet:
+        print("Snapping to the x/y axes: turning both sensors a further %+.1f deg"
+              " (taken as hand error in away/right)." % change)
+    return g.with_(az_offset=g.az_offset + change)
+
+
+def fit(free_path, twist_path=None, away_path=None, right_path=None, snap=True):
     free = load_samples(free_path)
     if len(free) < 200:
         sys.exit("Only %d samples with motion in %s; record longer." % (len(free), free_path))
@@ -425,6 +452,8 @@ def fit(free_path, twist_path=None, away_path=None, right_path=None):
         print()
         frame_offset(g.with_(az_offset=0.0), guided)
         print("Turning both sensors %.1f deg around the ball." % g.az_offset)
+        if snap:
+            g = snap_offset(g)
         print("Check, after turning:")
         frame_offset(g, guided)
     else:
@@ -504,6 +533,22 @@ def selftest():
     print("largest matrix error: %.1f%% of the largest entry" % (100 * err))
     if err > 0.05 or (g.mirror_a, g.mirror_b) != (true.mirror_a, true.mirror_b):
         sys.exit("selftest FAILED")
+
+    # Sensors on the axes (like the SlimBlade), strokes 4 and 2 deg crooked:
+    # snapping must take the frame back to exactly 0.
+    on_axes = true.with_(az_offset=0.0, az_sep=-90.0)
+    free = to_windows(synth_reports(on_axes, free_omega, 30000, rng))
+    twist = to_windows(synth_reports(on_axes, guided(AXIS_TWIST, 0.03, 0), 15000, rng))
+    away = to_windows(synth_reports(on_axes, guided(AXIS_AWAY, 0.10, 4.0), 10000, rng))
+    right = to_windows(synth_reports(on_axes, guided(AXIS_RIGHT, 0.10, 2.0), 10000, rng))
+    g = pick_layout(fit_guided(free, twist, quiet=True), free, twist,
+                    [("away", away, AXIS_AWAY), ("right", right, AXIS_RIGHT)], quiet=True)
+    measured = g.az_offset
+    g = snap_offset(g, quiet=True)
+    print("on the axes, strokes 4/2 deg crooked: measured turn %+.1f deg, snapped %+.1f deg"
+          % (measured, g.az_offset))
+    if abs(wrap_deg(g.az_offset)) > 1e-9 or abs(wrap_deg(g.az_sep + 90.0)) > 1e-9:
+        sys.exit("selftest FAILED")
     print("selftest passed")
 
 
@@ -514,12 +559,14 @@ def main():
     elif len(args) >= 2 and args[0] == "fit":
         opts = {"--twist": None, "--away": None, "--right": None}
         rest = args[2:]
+        snap = "--no-snap" not in rest
+        rest = [a for a in rest if a != "--no-snap"]
         while rest:
             if len(rest) < 2 or rest[0] not in opts:
                 sys.exit(__doc__)
             opts[rest[0]] = rest[1]
             rest = rest[2:]
-        fit(args[1], opts["--twist"], opts["--away"], opts["--right"])
+        fit(args[1], opts["--twist"], opts["--away"], opts["--right"], snap)
     elif len(args) == 2 and args[0] == "status":
         status(args[1])
     elif args == ["selftest"]:

@@ -13,6 +13,7 @@
 
 #include "frame_sync.h"
 #include "motion.h"
+#include "notch_click.h"
 #include "rotation.h"
 
 static int failures = 0;
@@ -292,6 +293,41 @@ static void test_frame_sync_guard_adapts(void)
           (unsigned)frame_sync_expected_age_us(&fs));
 }
 
+/* Clicks: one per full notch away from the last click, either way. */
+static void test_notch_clicks(void)
+{
+    notch_click_t n;
+    notch_click_init(&n);
+    uint32_t clicks = 0;
+    for (int i = 0; i < 119; i++) {             /* 119/120 notch: no click */
+        clicks += notch_click_update(&n, 1);
+    }
+    CHECK(clicks == 0, "clicked before a full notch (%u)", (unsigned)clicks);
+    clicks = notch_click_update(&n, 1);         /* the 120th step */
+    CHECK(clicks == 1, "no click at a full notch (%u)", (unsigned)clicks);
+
+    /* Wobble +-60 around the click point: never a full notch away. */
+    clicks = 0;
+    for (int i = 0; i < 20; i++) {
+        clicks += notch_click_update(&n, (i % 2) ? -120 : 60);
+        clicks += notch_click_update(&n, (i % 2) ? 60 : 0);
+    }
+    CHECK(clicks == 0, "wobble chattered (%u clicks)", (unsigned)clicks);
+
+    /* Reversing: one notch back from the last click clicks. */
+    notch_click_init(&n);
+    notch_click_update(&n, 130);                /* click, 10 past */
+    clicks = notch_click_update(&n, -129);      /* 119 back from the click */
+    CHECK(clicks == 0, "clicked early on reversal (%u)", (unsigned)clicks);
+    clicks = notch_click_update(&n, -1);        /* 120 back */
+    CHECK(clicks == 1, "no click one notch back (%u)", (unsigned)clicks);
+
+    /* A big step counts every notch in it. */
+    notch_click_init(&n);
+    clicks = notch_click_update(&n, -3 * 120 - 5);
+    CHECK(clicks == 3, "fast scroll: %u clicks, expected 3", (unsigned)clicks);
+}
+
 int main(void)
 {
     test_recovers_rotation(0.0);
@@ -306,6 +342,7 @@ int main(void)
     test_pointer_first_twist_does_not_point();
     test_frame_sync_schedule();
     test_frame_sync_guard_adapts();
+    test_notch_clicks();
 
     if (failures) {
         printf("%d check(s) failed\n", failures);

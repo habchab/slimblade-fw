@@ -21,16 +21,20 @@
 
 /* Fitted with sim/calibrate.py on 2026-12-27 (guided twist/away/right).
  * Sensor A (SPI A) turned out to be on the user's left (west) and B on the
- * far side (north): the other way round from the original assumption. */
-#define SENSOR_A_AZIMUTH_DEG     179.3f
+ * far side (north): the other way round from the original assumption.
+ * Azimuths and rolls rounded to multiples of 90 deg (fit: azimuths
+ * 179.3/89.3, taken as hand error in the away/right strokes; rolls
+ * 86.6/88.4), so motion seen by one sensor only points the cursor exactly
+ * horizontally or vertically. */
+#define SENSOR_A_AZIMUTH_DEG     180.f
 #define SENSOR_A_ELEVATION_DEG   -13.08f
-#define SENSOR_A_ROLL_DEG         86.6f
+#define SENSOR_A_ROLL_DEG         90.f
 #define SENSOR_A_MIRROR            0
 #define SENSOR_A_SCALE             1.000f
 
-#define SENSOR_B_AZIMUTH_DEG      89.3f
+#define SENSOR_B_AZIMUTH_DEG      90.f
 #define SENSOR_B_ELEVATION_DEG   -13.08f
-#define SENSOR_B_ROLL_DEG         88.4f
+#define SENSOR_B_ROLL_DEG         90.f
 #define SENSOR_B_MIRROR            0
 #define SENSOR_B_SCALE             1.055f
 
@@ -50,6 +54,15 @@
 #define SCROLL_INVERT             1       /* 0: clockwise twist scrolls down */
 
 /* ------------------------------------------------------------------------
+ * Buzzer: a click for every scroll notch, like a detented wheel.
+ * --------------------------------------------------------------------- */
+#define BUZZER_ENABLED            1
+#define BUZZER_FREQ_HZ            4000    /* PLACEHOLDER: buzzer's resonance */
+#define BUZZER_CLICK_CYCLES       4       /* periods per click: 1 ms at 4 kHz */
+#define BUZZER_ACTIVE_LOW         0       /* 1 if "off" needs the pin high
+                                           * (e.g. PNP, or pull-up on the base) */
+
+/* ------------------------------------------------------------------------
  * Buttons: which HID button each switch (board silkscreen S1..S4) sends.
  * PLACEHOLDER: check which corner each switch is in on your unit.
  * --------------------------------------------------------------------- */
@@ -59,10 +72,10 @@
 #define HID_BUTTON_BACK           0x08
 #define HID_BUTTON_FORWARD        0x10
 
-#define BUTTON_S1_ACTION          HID_BUTTON_LEFT
-#define BUTTON_S2_ACTION          HID_BUTTON_RIGHT
-#define BUTTON_S3_ACTION          HID_BUTTON_BACK
-#define BUTTON_S4_ACTION          HID_BUTTON_MIDDLE
+#define BUTTON_S1_ACTION          HID_BUTTON_RIGHT
+#define BUTTON_S2_ACTION          HID_BUTTON_LEFT
+#define BUTTON_S3_ACTION          HID_BUTTON_MIDDLE
+#define BUTTON_S4_ACTION          HID_BUTTON_BACK
 
 #define BUTTON_DEBOUNCE_MS        5
 #define BUTTON_DEBOUNCE_EAGER     1       /* 1: report at once, then ignore bounces
@@ -128,5 +141,9 @@
 #ifndef RAW_SENSOR_REPORT
 #define RAW_SENSOR_REPORT         0
 #endif
+
+/* 1 = drive the status LED (see main.c).  Only wanted while bringing the
+ * hardware up; in normal use it stays dark.  board_panic() still blinks. */
+#define STATUS_LED_ENABLED        RAW_SENSOR_REPORT
 
 #endif /* CONFIG_H */
